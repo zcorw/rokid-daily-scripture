@@ -84,7 +84,7 @@ export function createReaderSession({ readRecord, onChange, config = {}, now = (
       footerLabel: phase === 'error' ? '单击选择 · 双击返回' :
         ((dateNote && dateNote !== '指定日期') ? dateNote : (page ? '上/下滑翻页 · 单击选择' : '正在读取…')),
       statusLabel: page ? '' : lastError || (phase === 'loading' ? '正在读取…' : '请选择日期'),
-      marker: 'RDS-AGENT-20261211-J', pageIndex: index, pageCount: pages.length,
+      marker: 'RDS-AGENT-20261212-K', pageIndex: index, pageCount: pages.length,
     });
   }
 

@@ -3,12 +3,13 @@ import { getLocalDate, isIsoDate, shiftDate } from './reader-model.js';
 import { parseSpokenDate } from './spoken-date.js';
 import { createVoiceDateInput } from './voice-date-input.js';
 import { isSupportedLanguage, languageLabel } from './data-source.js';
+import { menuWindow } from './agent-layout.js';
 
 /** Interaction state shared by the compact Agent Page and a future Widget. */
 export function createReadingExperience({ readRecord, config = {}, onChange,
   createVoiceInput = createVoiceDateInput, now = () => Date.now(),
   setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout, selectionTimeoutMs = 8000, preferenceStore, layout,
-  onOpenCitation, onExit }) {
+  onOpenCitation, onOpenViewport, onExit }) {
   let mode = 'reading';
   let choiceIndex = 0;
   let candidateDate = '';
@@ -26,9 +27,10 @@ export function createReadingExperience({ readRecord, config = {}, onChange,
   function canJumpCitation() {
     return Boolean(typeof onOpenCitation === 'function' && reading.hasCitation && reading.activeCitation);
   }
+  function hasViewport() { return typeof onOpenViewport === 'function'; }
   function hasExit() { return typeof onExit === 'function'; }
   function menuOffset() { return canJumpCitation() ? 1 : 0; }
-  function menuCount() { return 3 + (canJumpCitation() ? 1 : 0) + (hasExit() ? 1 : 0); }
+  function menuCount() { return 3 + (canJumpCitation() ? 1 : 0) + (hasViewport() ? 1 : 0) + (hasExit() ? 1 : 0); }
 
   function emit() {
     if (disposed || !visible) return;
@@ -38,13 +40,15 @@ export function createReadingExperience({ readRecord, config = {}, onChange,
     const hasJump = canJumpCitation();
     const citeHint = reading.citationCount > 1 ? ` · 引${reading.citationIndex + 1}/${reading.citationCount}` : '';
     const dateTitle = valid ? reading.selectedDate.slice(5).replace('-', '/') + citeHint : reading.dateLabel;
+    const windowBounds = menuWindow(menuCount(), choiceIndex, (reading.rowCount || 10) * 28 + 64);
     onChange({ ...reading, mode, choiceIndex, candidateDate, candidateLanguage,
       candidateLanguageLabel: candidateLanguage ? languageLabel(candidateLanguage) : '', voiceText, notice,
-      hasCitation: hasJump, citationLabel: hasJump ? reading.citationLabel : '', canExit: hasExit(),
+      hasCitation: hasJump, citationLabel: hasJump ? reading.citationLabel : '',
+      canAdjustViewport: hasViewport(), canExit: hasExit(), ...windowBounds,
       dateLabel: mode === 'reading' ? dateTitle :
         (mode.startsWith('voice-') ? '语音日期' : mode.startsWith('language-') ? '切换语言' : '选择日期'),
       sectionLabel: mode === 'reading' ? (reading.sectionLabel || '') + ' · ' + (reading.languageLabel || '日文') + suffix : '',
-      marker: 'RDS-AGENT-20261211-J' });
+      marker: 'RDS-AGENT-20261212-K' });
   }
 
   const reader = createReaderSession({ readRecord, config, now, preferenceStore, layout, onChange(state) { reading = state; emit(); } });
@@ -79,6 +83,12 @@ export function createReadingExperience({ readRecord, config = {}, onChange,
     clearTimer(); cancelVoice(); actionToken++;
     mode = 'reading'; notice = ''; voiceText = ''; candidateLanguage = '';
     return onOpenCitation(target);
+  }
+  function chooseViewport() {
+    if (disposed || !visible || mode !== 'date-menu' || !hasViewport()) return;
+    clearTimer(); cancelVoice(); actionToken++;
+    mode = 'reading'; notice = ''; voiceText = ''; candidateLanguage = '';
+    return onOpenViewport();
   }
   function chooseExit() {
     if (disposed || !visible || mode !== 'date-menu' || !hasExit()) return;
@@ -165,7 +175,10 @@ export function createReadingExperience({ readRecord, config = {}, onChange,
       if (choiceIndex === offset) return chooseDate();
       if (choiceIndex === offset + 1) return chooseLanguage();
       if (choiceIndex === offset + 2) return chooseVoice();
-      if (hasExit() && choiceIndex === offset + 3) return chooseExit();
+      const viewportIdx = offset + 3;
+      if (hasViewport() && choiceIndex === viewportIdx) return chooseViewport();
+      const exitIdx = viewportIdx + (hasViewport() ? 1 : 0);
+      if (hasExit() && choiceIndex === exitIdx) return chooseExit();
       return;
     }
     if (['date-adjust', 'voice-confirm', 'date-error'].includes(mode)) return commitDate();
@@ -187,7 +200,7 @@ export function createReadingExperience({ readRecord, config = {}, onChange,
       mode = 'reading'; choiceIndex = 0; candidateDate = ''; candidateLanguage = ''; voiceText = ''; notice = '';
       visible = true; return reader.start(query);
     },
-    activate, chooseCitation, chooseDate, chooseLanguage, chooseVoice, chooseExit, cancelSelection, switchLanguage, handleHeadGesture,
+    activate, chooseCitation, chooseDate, chooseLanguage, chooseVoice, chooseViewport, chooseExit, cancelSelection, switchLanguage, handleHeadGesture,
     setLayout(next) { reader.setLayout(next); },
     handleKey(code) {
       if (disposed || !visible || !['Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) return false;

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { getAgentLayout, highlightLineFields, lineFields } from '../agent/lib/agent-layout.js';
+import { getAgentLayout, getHostViewport, highlightLineFields, lineFields } from '../agent/lib/agent-layout.js';
 
 const pageSource = await readFile(new URL('../agent/pages/index/index.ink', import.meta.url), 'utf8');
 const cardSource = await readFile(new URL('../agent/components/scripture-card/index.ink', import.meta.url), 'utf8');
@@ -25,11 +25,11 @@ function pageHarness() {
   const config = { mode: 'bundled', utcOffsetMinutes: 540, timeZoneLabel: 'JST' };
   const records = { '2026-12-08': { date: '2026-12-08', text: '自作テスト資料。' } };
   const readRecord = async () => records['2026-12-08'];
-  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'activate', 'chooseCitation', 'chooseDate', 'chooseLanguage', 'chooseVoice', 'chooseExit', 'returnDaily', 'startBookSearch']
+  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'activate', 'chooseCitation', 'chooseDate', 'chooseLanguage', 'chooseVoice', 'chooseViewport', 'chooseExit', 'returnDaily', 'startBookSearch', 'setHostViewport']
     .map((name) => [name, (...args) => calls.push([name, ...args])]));
   experience.canHandleBack = () => false;
   const page = definition(pageSource, {
-    config, records, getAgentLayout, highlightLineFields, lineFields,
+    config, records, getAgentLayout, getHostViewport, highlightLineFields, lineFields,
     createDataSource(options) { sourceArguments.push(options); return readRecord; },
     createLibraryExperience(options) { factoryArguments.push(options); return experience; },
     createBibleDataSource() { return { readBooks() {}, readChapter() {} }; },
@@ -124,15 +124,16 @@ test('Page custom events forward one activation, date, language or voice choice 
   h.instance.onChooseDate();
   h.instance.onChooseLanguage();
   h.instance.onChooseVoice();
+  h.instance.onChooseViewport();
   h.instance.onReturnDaily();
   h.instance.onExitAgent();
-  assert.deepEqual(h.calls, [['activate'], ['chooseCitation'], ['chooseDate'], ['chooseLanguage'], ['chooseVoice'], ['returnDaily'], ['chooseExit']]);
+  assert.deepEqual(h.calls, [['activate'], ['chooseCitation'], ['chooseDate'], ['chooseLanguage'], ['chooseVoice'], ['chooseViewport'], ['returnDaily'], ['chooseExit']]);
 });
 
 test('Page exitAgent stops world awareness and invokes wx.exitMiniProgram or window.close fallback', () => {
   const calls = [];
   const pageWithWx = definition(pageSource, {
-    config: {}, records: {}, getAgentLayout, highlightLineFields, lineFields,
+    config: {}, records: {}, getAgentLayout, getHostViewport, highlightLineFields, lineFields,
     createDataSource() { return () => {}; }, createLibraryExperience() { return {}; }, createBibleDataSource() { return {}; },
     wx: { exitMiniProgram(opts) { calls.push('wx.exitMiniProgram'); opts.fail?.(); } },
     window: { close() { calls.push('window.close'); } },
@@ -248,23 +249,25 @@ test('the explicit book-search entry forwards a single independent event', () =>
   const loading = cardHarness('book-search-loading'); loading.instance.activateReader(); assert.deepEqual(loading.events, []);
 });
 
-test('menu order and focus indices distinguish conditional citation jump, date, language, voice and bottom exit action', () => {
+test('menu order and focus indices distinguish conditional citation jump, date, language, voice, viewport and bottom exit action', () => {
   const template = cardSource.match(/<template>\s*([\s\S]*?)<\/template>/)[1];
   const start = template.indexOf('class="date-menu"');
   const menu = template.slice(start, template.indexOf('class="mode-body"', start));
   assert(menu.indexOf('catchtap="chooseCitation"') < menu.indexOf('catchtap="chooseDate"'));
   assert(menu.indexOf('catchtap="chooseDate"') < menu.indexOf('catchtap="chooseLanguage"'));
   assert(menu.indexOf('catchtap="chooseLanguage"') < menu.indexOf('catchtap="chooseVoice"'));
-  assert(menu.indexOf('catchtap="chooseVoice"') < menu.indexOf('catchtap="exitAgent"'));
+  assert(menu.indexOf('catchtap="chooseVoice"') < menu.indexOf('catchtap="chooseViewport"'));
+  assert(menu.indexOf('catchtap="chooseViewport"') < menu.indexOf('catchtap="exitAgent"'));
   assert.match(menu, /class="citation-choice \{\{choiceIndex === 0 \?/);
   assert.match(menu, /class="date-choice \{\{choiceIndex === \(hasCitation \? 1 : 0\) \?/);
   assert.match(menu, /class="language-choice \{\{choiceIndex === \(hasCitation \? 2 : 1\) \?/);
   assert.match(menu, /class="voice-choice \{\{choiceIndex === \(hasCitation \? 3 : 2\) \?/);
-  assert.match(menu, /class="exit-choice \{\{choiceIndex === \(hasCitation \? 4 : 3\) \?/);
+  assert.match(menu, /class="viewport-choice \{\{choiceIndex === \(hasCitation \? 4 : 3\) \?/);
   const bibleStart = template.indexOf('class="bible-menu"');
   const bibleMenu = template.slice(bibleStart, template.indexOf('class="mode-body"', bibleStart));
-  assert(bibleMenu.indexOf('catchtap="returnDaily"') < bibleMenu.indexOf('catchtap="exitAgent"'));
-  assert.match(bibleMenu, /class="exit-choice \{\{choiceIndex === 2 \?/);
+  assert(bibleMenu.indexOf('catchtap="returnDaily"') < bibleMenu.indexOf('catchtap="chooseViewport"'));
+  assert(bibleMenu.indexOf('catchtap="chooseViewport"') < bibleMenu.indexOf('catchtap="exitAgent"'));
   assert.match(pageSource, /bindchoosecitation="onChooseCitation"/);
+  assert.match(pageSource, /bindchooseviewport="onChooseViewport"/);
   assert.match(pageSource, /bindexitagent="onExitAgent"/);
 });

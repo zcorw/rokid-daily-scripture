@@ -12,7 +12,7 @@ canvas{display:block;background:#000;margin:auto;outline:none}#status{white-spac
 <div class="controls"><label>日期 <input id="date" type="date" value="2026-12-07"></label>
 <label>日期参数 <select id="dateMode"><option value="omit">省略（今天）</option><option value="date">指定日期</option><option value="null">空值 null（今天）</option><option value="empty">空字符串（今天）</option></select></label>
 <label>语言参数 <select id="language"><option value="omit">沿用记忆 / 默认</option><option value="ja">日文 ja</option><option value="zh-CN">中文 zh-CN</option></select></label>
-<label>视口 <select id="profile"><option value="full">Agent 480×352</option><option value="narrow">Agent 448×352</option><option value="tall">Agent 480×512</option></select></label>
+<label>视口 <select id="profile"><option value="glasses">Rokid 眼镜 480×640</option><option value="full">Agent 480×352</option><option value="narrow">Agent 448×352</option><option value="tall">Agent 480×512</option></select></label>
 <button id="open">打开日期</button><button id="up">上滑</button><button id="down">下滑</button><button id="toggle">单击 / 确认</button><button id="back">双击 / 返回书卷</button><button id="prevRef">上个引用</button><button id="nextRef">下个引用（摇头/点头）</button>
 <label>语音宿主 <select id="speech"><option value="none">未配置（验证错误提示）</option><option value="mock">模拟识别（不录音）</option></select></label>
 <label>模拟识别文本 <input id="transcript" value="明天"></label></div>
@@ -20,7 +20,7 @@ canvas{display:block;background:#000;margin:auto;outline:none}#status{white-spac
 <script type="module">
 import { createInkView, getInkVersion } from '/runtime/index.js';
 const status=document.querySelector('#status');let view;let busy=false;
-const profiles={full:[480,352],narrow:[448,352],tall:[480,512]};
+const profiles={glasses:[480,640],full:[480,352],narrow:[448,352],tall:[480,512]};
 async function open(){
  if(busy)return;busy=true;status.textContent='正在打开…';
  try{
