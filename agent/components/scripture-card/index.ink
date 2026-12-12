@@ -60,7 +60,9 @@ export default {
     menuEnd: { type: Number, value: 8 },
     canExit: { type: Boolean, value: false },
     bookSearchVisible: { type: Boolean, value: false },
+    historyVisible: { type: Boolean, value: false },
     searchFocused: { type: Boolean, value: false },
+    historyFocused: { type: Boolean, value: false },
     searchText: { type: String, value: '' },
   },
   methods: {
@@ -73,6 +75,7 @@ export default {
     chooseVoice() { this.triggerEvent('choosevoice'); },
     chooseViewport() { this.triggerEvent('chooseviewport'); },
     returnDaily() { this.triggerEvent('returndaily'); },
+    openHistory() { this.triggerEvent('openhistory'); },
     searchBooks() { this.triggerEvent('searchbooks'); },
     exitAgent() { this.triggerEvent('exitagent'); },
   },
@@ -84,6 +87,7 @@ export default {
     <view class="header {{module === 'bible' ? 'bible-header' : ''}}">
       <text class="date">{{dateLabel}}</text>
       <text class="section">{{sectionLabel}}</text>
+      <view ink:if="{{historyVisible}}" class="history-btn {{historyFocused ? 'focused' : ''}}" catchtap="openHistory"><text class="book-search-label">历史</text></view>
       <view ink:if="{{bookSearchVisible}}" class="book-search {{searchFocused ? 'focused' : ''}}" catchtap="searchBooks"><text class="book-search-label">语音搜书</text></view>
     </view>
     <view class="body" ink:if="{{mode === 'reading'}}">
@@ -155,6 +159,10 @@ export default {
       <text class="voice-text">{{searchText}}</text>
       <text class="message">{{notice}}</text>
       <text class="mode-line">单击重新搜书 · 双击返回目录</text>
+    </view>
+    <view class="mode-body" ink:if="{{mode === 'history-empty'}}">
+      <text class="mode-line">暂无观看历史</text>
+      <text class="mode-line">双击返回书卷列表</text>
     </view>
     <view class="mode-body" ink:if="{{mode === 'viewport-height' || mode === 'viewport-position'}}">
       <text class="mode-line">{{line1}}</text>
@@ -270,12 +278,14 @@ export default {
 .date { flex-shrink: 1; overflow: hidden; }
 .section { text-align: right; flex-shrink: 0; }
 .bible-header .date, .bible-header .section { font-size: 14px; }
-.book-search {
-  height: 24px; width: 76px; flex-shrink: 0; box-sizing: border-box;
+.history-btn, .book-search {
+  height: 24px; flex-shrink: 0; box-sizing: border-box;
   display: flex; flex-direction: row; align-items: center; justify-content: center;
   border: 1px solid #40ff5e; border-radius: 4px; padding: 0 6px;
   color: #40ff5e; background-color: #000000;
 }
+.history-btn { width: 48px; }
+.book-search { width: 76px; }
 .book-search-label { font-size: 14px; line-height: 20px; white-space: nowrap; }
 .selected-line { color: #000000; background-color: #40ff5e; }
 .bible-menu { display: flex; flex-direction: column; gap: 6px; justify-content: center; flex: 1; width: 100%; }

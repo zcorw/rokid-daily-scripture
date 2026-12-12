@@ -2,7 +2,7 @@ import { createReadingExperience } from './reading-experience.js';
 import { languageLabel } from './data-source.js';
 import { buildDisplayBiblePages, displayPageIndexForVerse, displayVerseForPage } from './bible-reader-model.js';
 import { getAgentLayout, getHostViewport, highlightLineFields, layoutForViewport, lineFields, menuWindow } from './agent-layout.js';
-import { createRecentBook } from './recent-book.js';
+import { createReadingHistory } from './reading-history.js';
 import { createVoiceDateInput } from './voice-date-input.js';
 import { searchBooks } from './book-search.js';
 import { createViewportSettings, HEIGHT_STEP, resolveViewportBox, TOP_STEP } from './viewport-settings.js';
@@ -24,13 +24,13 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
   let module = 'daily', screen = 'books', mode = 'library-list';
   let visible = true, disposed = false, generation = 0, timer = null;
   let dailyState = {}, lang = config.defaultLanguage || 'ja';
-  let books = [], booksLang = '', bookIndex = 0, chapterChoice = 1, chapter = null, chapterDisplay = null, pages = [], pageIndex = 0;
+  let books = [], booksLang = '', bookIndex = 0, historyIndex = 0, chapterChoice = 1, chapter = null, chapterDisplay = null, pages = [], pageIndex = 0;
   let choiceIndex = 0, notice = '', retry = null, errorReturn = 'reading';
   const catalogs = {};
   let reflowOffset = null;
-  let searchActive = false, searchFocused = false, searchText = '', searchVoice = null, searchVoiceToken = 0;
+  let searchActive = false, headerFocus = '', searchText = '', searchVoice = null, searchVoiceToken = 0;
   let highlightedVerses = new Set(), cameFromCitation = false;
-  const recent = createRecentBook({ preferenceStore });
+  const history = createReadingHistory({ preferenceStore, now: dailyOptions.now });
   let store = preferenceStore;
   if (store === undefined) {
     try { store = typeof localStorage !== 'undefined' ? localStorage : null; } catch { store = null; }
@@ -54,8 +54,8 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       if (module === 'daily' && !viewportMode && visible && !disposed) {
         const totalMenu = 3 + (state.hasCitation ? 1 : 0) + (hasViewport ? 1 : 0) + (hasExit ? 1 : 0);
         const bounds = menuWindow(totalMenu, state.choiceIndex || 0, effectiveBox.height);
-        onChange({ ...state, module: 'daily', bookSearchVisible: false,
-          searchFocused: false, searchText: '', canAdjustViewport: hasViewport, canExit: hasExit,
+        onChange({ ...state, module: 'daily', bookSearchVisible: false, historyVisible: false,
+          searchFocused: false, historyFocused: false, searchText: '', canAdjustViewport: hasViewport, canExit: hasExit,
           viewportHeight: effectiveBox.height, viewportTop: effectiveBox.top, viewportEditing: false,
           ...bounds, marker: 'RDS-AGENT-20261212-K' });
       }
@@ -81,7 +81,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       ...lineFields(guide), ...highlightLineFields(), rowCount: draftLayout.lines,
       listRow: -1, choiceIndex: 0, notice: '', statusLabel: '',
       hasCitation: false, citationLabel: '', canAdjustViewport: hasViewport, canExit: hasExit,
-      bookSearchVisible: false, searchFocused: false, searchText: '',
+      bookSearchVisible: false, historyVisible: false, searchFocused: false, historyFocused: false, searchText: '',
       viewportHeight: draftBox.height, viewportTop: draftBox.top, viewportEditing: true,
       viewportMaxTop: draftBox.maxTop, viewportMinHeight: draftBox.minHeight, hostHeight: draftBox.hostHeight,
       menuStart: 0, menuEnd: 8, marker: 'RDS-AGENT-20261212-K' });
@@ -118,6 +118,21 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       emit();
     }
   }
+  function recordCurrentChapter() {
+    if (!chapter || !chapterDisplay || !pages.length) return;
+    const currentPage = pages[pageIndex];
+    const verseObj = displayVerseForPage(chapterDisplay, pageIndex);
+    history.record({
+      book_id: chapter.book_id,
+      chapter: chapter.chapter,
+      pageIndex,
+      offsetUtf16: currentPage?.start_utf16 || 0,
+      verse: verseObj ? verseObj.verse : null,
+      lang,
+      columns: currentLayout.columns,
+      lines: currentLayout.lines,
+    });
+  }
   function applyLayout(next, shouldEmit = true) {
     if (disposed) return;
     const changed = next.columns !== currentLayout.columns || next.lines !== currentLayout.lines;
@@ -132,6 +147,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
         pages = nextPages;
       }
       currentLayout = next;
+      if (chapter && screen === 'chapter') recordCurrentChapter();
       daily.setLayout(next);
     }
     if (shouldEmit && !viewportMode) {
@@ -142,15 +158,32 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
   function emit() {
     if (!visible || disposed || module !== 'bible' || viewportMode) return;
     const book = currentBook();
+    const historyEntries = history.list();
     let title = '圣经书卷', section = languageLabel(lang), lines = [], selectedRow = -1;
     let hlFields = highlightLineFields();
     if (screen === 'books') {
       section = `${bookIndex + 1}/${books.length || '—'} · ${languageLabel(lang)}`;
       if (searchActive) title = '搜索结果';
-      else if (books[0]?.book_id === recent.get()) title = '圣经书卷 · 最近置顶';
       const start = Math.floor(bookIndex / currentLayout.lines) * currentLayout.lines;
       lines = books.slice(start, start + currentLayout.lines).map((item) => item.name);
-      selectedRow = searchFocused ? -1 : bookIndex - start;
+      selectedRow = headerFocus ? -1 : bookIndex - start;
+    } else if (screen === 'history') {
+      title = '观看历史';
+      if (historyEntries.length) {
+        historyIndex = Math.max(0, Math.min(historyEntries.length - 1, historyIndex));
+        section = `${historyIndex + 1}/${historyEntries.length} · ${languageLabel(lang)}`;
+        const start = Math.floor(historyIndex / currentLayout.lines) * currentLayout.lines;
+        const catalogList = catalogs[lang] || books;
+        lines = historyEntries.slice(start, start + currentLayout.lines).map((entry) => {
+          const found = catalogList.find((b) => b.book_id === entry.book_id);
+          const name = found ? found.name : `书卷 ${entry.book_id}`;
+          return `${name} 第${entry.chapter}章 · 第${entry.pageIndex + 1}页`;
+        });
+        selectedRow = historyIndex - start;
+      } else {
+        section = languageLabel(lang);
+        selectedRow = -1;
+      }
     } else if (screen === 'chapters') {
       title = book?.name || '选择章节';
       section = `选章 ${chapterChoice}/${book?.chapter_count || '—'}`;
@@ -183,9 +216,14 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       hasCitation: false, citationLabel: '', canAdjustViewport: hasViewport, canExit: hasExit,
       viewportHeight: effectiveBox.height, viewportTop: effectiveBox.top, viewportEditing: false,
       ...bounds,
-      bookSearchVisible: screen === 'books' && mode === 'library-list', searchFocused, searchText,
+      bookSearchVisible: screen === 'books' && mode === 'library-list',
+      historyVisible: screen === 'books' && mode === 'library-list' && !searchActive,
+      searchFocused: headerFocus === 'search',
+      historyFocused: headerFocus === 'history',
+      searchText,
       bookId: book?.book_id, chapterNumber: chapter?.chapter, chapterChoice,
       pageIndex, pageCount: pages.length, bookIndex, bookCount: books.length,
+      historyIndex, historyCount: historyEntries.length,
       highlightedVerses: [...highlightedVerses],
       marker: 'RDS-AGENT-20261212-K' });
   }
@@ -213,7 +251,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       if (!active(token) || screen !== 'books' || mode !== 'book-search-loading') return;
       const current = catalogs[lang] || [];
       books = searchBooks(text, catalogs).map((match) => current.find((book) => book.book_id === match.book_id)).filter(Boolean);
-      bookIndex = 0; searchFocused = false;
+      bookIndex = 0; headerFocus = '';
       mode = books.length ? 'library-list' : 'book-search-empty';
       notice = books.length ? '' : '没有匹配的书卷，请说完整一些';
       emit();
@@ -227,7 +265,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       || !['library-list', 'book-search-error', 'book-search-empty'].includes(mode) || booksLang !== lang) return;
     clearTimer(); cancelBookVoice();
     const token = ++generation, voiceToken = searchVoiceToken;
-    searchActive = true; searchFocused = false; searchText = ''; notice = '请说书名，例如“约翰福音”';
+    searchActive = true; headerFocus = ''; searchText = ''; notice = '请说书名，例如“约翰福音”';
     mode = 'book-search-listening'; emit();
     const listening = () => active(token) && voiceToken === searchVoiceToken && mode === 'book-search-listening';
     const failedVoice = (error) => {
@@ -266,7 +304,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       lang = dailyState.selectedLanguage || lang;
       daily.hide();
     }
-    cancelBookVoice(); searchActive = false; searchFocused = false; searchText = '';
+    cancelBookVoice(); searchActive = false; headerFocus = ''; searchText = '';
     cameFromCitation = false; highlightedVerses = new Set();
     module = 'bible'; screen = 'books'; clearTimer(); notice = ''; retry = null;
     const token = ++generation;
@@ -274,34 +312,41 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
     try {
       const result = await catalog(lang);
       if (!active(token)) return;
-      books = recent.order(result); booksLang = lang;
+      books = result.slice(); booksLang = lang;
       bookIndex = 0;
       mode = 'library-list'; emit();
     } catch (error) { if (active(token)) failed(error, showBooks, 'library-list'); }
+  }
+  function openHistory() {
+    if (disposed || !visible || module !== 'bible' || screen !== 'books' || mode !== 'library-list') return;
+    cancelBookVoice(); searchActive = false; headerFocus = ''; searchText = ''; notice = ''; retry = null;
+    screen = 'history'; historyIndex = 0;
+    mode = history.list().length ? 'library-list' : 'history-empty';
+    emit();
   }
   function selectBook() {
     const selected = currentBook();
     if (!selected) return;
     if (searchActive && catalogs[lang]?.length) {
-      books = recent.order(catalogs[lang]);
+      books = catalogs[lang].slice();
       const index = books.findIndex((item) => item.book_id === selected.book_id);
       if (index >= 0) bookIndex = index;
     }
-    searchActive = false; searchFocused = false;
+    searchActive = false; headerFocus = '';
     screen = 'chapters'; mode = 'library-list'; notice = ''; retry = null;
     chapterChoice = chapter?.book_id === selected.book_id ? chapter.chapter : 1;
     emit();
   }
-  async function openChapter(number, { language = lang, fromEnd = false, verse, bookIdOverride, highlightVerses, fromCitation } = {}) {
+  async function openChapter(number, { language = lang, fromEnd = false, verse, bookIdOverride, highlightVerses, fromCitation, resumeHistory } = {}) {
     if (disposed || !visible || module !== 'bible') return;
     const bookId = bookIdOverride ?? currentBook()?.book_id;
     const returnMode = screen === 'chapter' && chapter ? 'reading' : 'library-list';
     const token = ++generation;
     clearTimer(); mode = 'bible-loading'; notice = ''; retry = null; emit();
-    const again = () => openChapter(number, { language, fromEnd, verse, bookIdOverride, highlightVerses, fromCitation });
+    const again = () => openChapter(number, { language, fromEnd, verse, bookIdOverride, highlightVerses, fromCitation, resumeHistory });
     try {
       // Resolve metadata and content before committing either language or position.
-      const nextBooks = (language === booksLang && books.length) ? books : recent.order(await catalog(language));
+      const nextBooks = (language === booksLang && books.length && !searchActive) ? books : (await catalog(language)).slice();
       if (!active(token)) return;
       const nextBookIndex = nextBooks.findIndex((book) => book.book_id === bookId);
       if (nextBookIndex < 0) throw new Error('所选语言中没有这本书卷');
@@ -312,13 +357,27 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       let nextIndex = fromEnd ? nextPages.length - 1 : 0;
       const missingVerse = verse !== undefined && !nextChapter.verses.some((item) => item.verse === verse);
       if (verse !== undefined && !missingVerse) nextIndex = displayPageIndexForVerse(nextDisplay, verse);
+      else if (resumeHistory) {
+        if (resumeHistory.lang === language && resumeHistory.columns === currentLayout.columns
+          && resumeHistory.lines === currentLayout.lines && resumeHistory.pageIndex < nextPages.length) {
+          nextIndex = resumeHistory.pageIndex;
+        } else if (resumeHistory.lang === language && resumeHistory.offsetUtf16 > 0) {
+          const idx = nextPages.findIndex((p) => p.end_utf16 > resumeHistory.offsetUtf16);
+          nextIndex = idx >= 0 ? idx : Math.min(nextPages.length - 1, resumeHistory.pageIndex || 0);
+        } else if (resumeHistory.verse !== null && resumeHistory.verse !== undefined
+          && nextChapter.verses.some((item) => item.verse === resumeHistory.verse)) {
+          nextIndex = displayPageIndexForVerse(nextDisplay, resumeHistory.verse);
+        } else {
+          nextIndex = Math.max(0, Math.min(nextPages.length - 1, resumeHistory.pageIndex || 0));
+        }
+      }
       books = nextBooks; booksLang = language; bookIndex = nextBookIndex; lang = language;
       chapter = nextChapter; chapterDisplay = nextDisplay; pages = nextPages; pageIndex = Math.max(0, nextIndex); chapterChoice = number;
       reflowOffset = null;
       if (highlightVerses !== undefined) highlightedVerses = new Set(highlightVerses);
       else if (chapter?.book_id !== bookId || chapter?.chapter !== number) highlightedVerses = new Set();
       if (fromCitation !== undefined) cameFromCitation = fromCitation;
-      screen = 'chapter'; mode = 'reading'; rememberLanguage(); recent.remember(bookId);
+      screen = 'chapter'; mode = 'reading'; rememberLanguage(); recordCurrentChapter();
       if (missingVerse) notice = '该语言无对应节，已回章首';
       emit();
     } catch (error) { if (active(token)) failed(error, again, returnMode); }
@@ -329,7 +388,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       lang = dailyState.selectedLanguage || lang;
       daily.hide();
     }
-    cancelBookVoice(); searchActive = false; searchFocused = false; searchText = '';
+    cancelBookVoice(); searchActive = false; headerFocus = ''; searchText = '';
     cameFromCitation = true;
     module = 'bible'; screen = 'chapter'; chapter = null; chapterDisplay = null; pages = []; pageIndex = 0;
     const verses = Array.isArray(citation.verses) ? citation.verses : [];
@@ -382,7 +441,16 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       if (hasExit && choiceIndex === exitIdx) return requestExit();
       return;
     }
-    if (screen === 'books') return searchFocused ? startBookSearch() : selectBook();
+    if (screen === 'books') {
+      if (headerFocus === 'history') return openHistory();
+      if (headerFocus === 'search') return startBookSearch();
+      return selectBook();
+    }
+    if (screen === 'history') {
+      const entry = history.list()[historyIndex];
+      if (!entry) return;
+      return openChapter(entry.chapter, { bookIdOverride: entry.book_id, highlightVerses: [], fromCitation: false, resumeHistory: entry });
+    }
     if (screen === 'chapters') return openChapter(chapterChoice, { highlightVerses: [], fromCitation: false });
     openMenu();
   }
@@ -414,16 +482,27 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
     }
     notice = '';
     if (screen === 'books') {
-      if (searchFocused) { if (delta > 0) { searchFocused = false; bookIndex = 0; } }
-      else if (bookIndex === 0 && delta < 0) searchFocused = true;
-      else bookIndex = Math.max(0, Math.min(books.length - 1, bookIndex + delta));
-    }
-    else if (screen === 'chapters') chapterChoice = Math.max(1, Math.min(currentBook().chapter_count, chapterChoice + delta));
+      if (headerFocus === 'history') {
+        if (delta > 0) headerFocus = 'search';
+      } else if (headerFocus === 'search') {
+        if (delta < 0 && !searchActive) headerFocus = 'history';
+        else if (delta > 0) { headerFocus = ''; bookIndex = 0; }
+      } else if (bookIndex === 0 && delta < 0) {
+        headerFocus = 'search';
+      } else {
+        bookIndex = Math.max(0, Math.min(books.length - 1, bookIndex + delta));
+      }
+    } else if (screen === 'history') {
+      const count = history.list().length;
+      if (count) historyIndex = Math.max(0, Math.min(count - 1, historyIndex + delta));
+    } else if (screen === 'chapters') chapterChoice = Math.max(1, Math.min(currentBook().chapter_count, chapterChoice + delta));
     else {
       reflowOffset = null;
       const next = pageIndex + delta;
-      if (next >= 0 && next < pages.length) pageIndex = next;
-      else {
+      if (next >= 0 && next < pages.length) {
+        pageIndex = next;
+        recordCurrentChapter();
+      } else {
         const number = chapter.chapter + delta;
         if (number >= 1 && number <= currentBook().chapter_count) return openChapter(number, { fromEnd: delta < 0, highlightVerses: [] });
         notice = delta < 0 ? '已到本卷第一章' : '已到本卷最后一章';
@@ -463,7 +542,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       if (disposed || !visible || viewportMode || module !== 'daily') return false;
       return daily.handleHeadGesture(gesture);
     },
-    returnDaily, showBooks, startBookSearch, openCitation,
+    returnDaily, showBooks, openHistory, startBookSearch, openCitation,
     setLayout(next) { applyLayout(next, true); },
     setHostViewport(nextHost) {
       if (disposed || !nextHost || !Number.isFinite(nextHost.width) || !Number.isFinite(nextHost.height)) return;
@@ -506,8 +585,8 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
         module = viewportOrigin;
       }
       if (searchActive) {
-        searchActive = false; searchFocused = false; searchText = '';
-        books = recent.order(catalogs[lang] || []); bookIndex = 0; screen = 'books'; mode = 'library-list';
+        searchActive = false; headerFocus = ''; searchText = '';
+        books = (catalogs[lang] || []).slice(); bookIndex = 0; screen = 'books'; mode = 'library-list';
       }
       if (mode === 'bible-menu') mode = 'reading';
       // A hidden in-flight request must not leave a permanent loading screen.
