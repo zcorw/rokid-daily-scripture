@@ -1,0 +1,193 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createLibraryExperience } from '../agent/lib/library-experience.js';
+import { buildDisplayBiblePages } from '../agent/lib/bible-reader-model.js';
+import { RECENT_BOOK_KEY } from '../agent/lib/recent-book.js';
+
+// Invented text only, including multi-page chapters and a deliberately absent verse.
+const catalog = (lang) => ({ books: Array.from({ length: 66 }, (_, i) => ({ book_id: i + 1,
+  name: `${lang} 自创书卷 ${i + 1}`, chapter_count: i === 18 ? 150 : 3 })) });
+function chapter(book_id, number, lang = 'ja', verseNumbers = [0, 1, 2]) {
+  let text = '自创章标题\n';
+  const verses = verseNumbers.map((verse, index) => {
+    const value = (lang === 'ja' ? '自作の文章です。' : '这是自创中文段落。').repeat(50);
+    const start = text.length; text += value + '\n';
+    return { verse, verse_id: index, index, label: String(verse), kind: verse === 0 ? 'superscription' : 'verse',
+      text: value, start_utf16: start, end_utf16: start + value.length,
+      anchor_id: `b${book_id}-c${number}-v${verse}`, offset_match: 'exact' };
+  });
+  return { schema_version: 1, book_id, chapter: number, lang, text, verses };
+}
+const record = (date, language) => ({ schema_version: 1, date, language,
+  scripture: { text: '自创每日经文。'.repeat(25), reference: '自创书 1:1' }, commentary: { paragraphs: [{ text: '自创解说。' }] } });
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { resolve, reject, promise }; }
+function harness(extra = {}) {
+  const states = [], calls = [], timers = new Map(); let serial = 0;
+  const options = {
+    readRecord: async (date, lang) => { calls.push(['daily', date, lang]); return record(date, lang); },
+    readBooks: async (lang) => { calls.push(['books', lang]); return catalog(lang); },
+    readChapter: async (id, n, lang) => { calls.push(['chapter', id, n, lang]); return chapter(id, n, lang); },
+    config: { defaultLanguage: 'ja', utcOffsetMinutes: 540 }, now: () => Date.parse('2026-12-09T10:00:00Z'),
+    preferenceStore: null, setTimeoutFn: (fn) => { timers.set(++serial, fn); return serial; }, clearTimeoutFn: (id) => timers.delete(id),
+    onChange: (state) => states.push(structuredClone(state)), ...extra,
+  };
+  const experience = createLibraryExperience(options);
+  return { experience, states, calls, timers, last: () => states.at(-1),
+    async books() { assert(experience.handleBack()); await tick(); },
+    async open() { await this.books(); experience.activate(); await experience.activate(); },
+    async key(code) { experience.handleKey(code); await tick(); },
+    expire() { const tasks = [...timers.values()]; timers.clear(); tasks.forEach((fn) => fn()); } };
+}
+
+test('every launch defaults to daily today; the Bible catalog is lazy', async () => {
+  const h = harness(); await h.experience.start();
+  assert.equal(h.last().module, 'daily'); assert.equal(h.last().selectedDate, '2026-12-09');
+  assert.deepEqual(h.calls, [['daily', '2026-12-09', 'ja']]);
+  await h.books(); assert.equal(h.last().bookCount, 66); assert.equal(h.last().mode, 'library-list');
+  assert.equal(h.experience.canHandleBack(), false); assert.equal(h.experience.handleBack(), false);
+  await h.experience.start(); assert.equal(h.last().module, 'daily');
+});
+test('all 66 books and Psalm chapter 150 are reachable without skipping focus', async () => {
+  const h = harness(); await h.experience.start(); await h.books();
+  for (let i = 0; i < 65; i++) { await h.key('ArrowDown'); assert.equal(h.last().bookIndex, i + 1); }
+  await h.key('ArrowDown'); assert.equal(h.last().bookId, 66); assert.equal(h.last().listRow, 5);
+  for (let i = 0; i < 47; i++) await h.key('ArrowUp');
+  h.experience.activate(); assert.equal(h.last().screen, 'chapters');
+  for (let i = 0; i < 149; i++) await h.key('ArrowDown');
+  assert.equal(h.last().chapterChoice, 150); assert.equal(h.last().listRow, 9);
+  await h.experience.activate(); assert.equal(h.last().chapterNumber, 150);
+});
+test('chapter end advances to next chapter first page, top returns to previous last page', async () => {
+  const h = harness(); await h.experience.start(); await h.open();
+  const count = h.last().pageCount; assert(count > 2);
+  for (let i = 1; i < count; i++) await h.key('ArrowDown');
+  assert.equal(h.last().chapterNumber, 1); assert.equal(h.last().pageIndex, count - 1);
+  await h.key('ArrowDown'); assert.equal(h.last().chapterNumber, 2); assert.equal(h.last().pageIndex, 0);
+  await h.key('ArrowUp'); assert.equal(h.last().chapterNumber, 1); assert.equal(h.last().pageIndex, count - 1);
+});
+test('book boundaries stop without silently crossing books', async () => {
+  const h = harness(); await h.experience.start(); await h.open(); await h.key('ArrowUp');
+  assert.equal(h.last().chapterNumber, 1); assert.match(h.last().notice, /第一章/);
+  await h.books(); h.experience.activate(); await h.key('ArrowDown'); await h.key('ArrowDown'); await h.experience.activate();
+  for (let i = 1, count = h.last().pageCount; i < count; i++) await h.key('ArrowDown');
+  await h.key('ArrowDown'); assert.equal(h.last().chapterNumber, 3); assert.match(h.last().notice, /最后一章/);
+});
+test('chapter menu has only language and daily; inactivity preserves exact page', async () => {
+  const h = harness(); await h.experience.start(); await h.open(); await h.key('ArrowDown');
+  const old = h.last(); h.experience.activate(); assert.equal(h.last().mode, 'bible-menu');
+  assert.equal(h.timers.size, 1); h.expire(); assert.equal(h.last().mode, 'reading');
+  assert.equal(h.last().pageIndex, old.pageIndex); assert.equal(h.last().line1, old.line1);
+  h.experience.activate(); await h.key('ArrowUp'); assert.equal(h.last().choiceIndex, 1);
+  await h.experience.activate(); assert.equal(h.last().module, 'daily');
+});
+test('successful Bible language switch keeps book/chapter/verse and updates daily language', async () => {
+  const h = harness(); await h.experience.start(); await h.open();
+  for (let i = 0; i < 3; i++) await h.key('ArrowDown');
+  h.experience.activate(); await h.experience.chooseLanguage();
+  assert.equal(h.last().selectedLanguage, 'zh-CN'); assert.equal(h.last().bookId, 1); assert.equal(h.last().chapterNumber, 1);
+  assert(h.last().pageIndex > 0, 'verse position rather than first page');
+  h.experience.activate(); await h.key('ArrowDown'); await h.experience.activate();
+  assert.equal(h.last().module, 'daily'); assert.equal(h.last().selectedLanguage, 'zh-CN');
+});
+test('a verse absent from another language returns chapter start with an explicit notice', async () => {
+  const h = harness({ readChapter: async (id, n, lang) => chapter(id, n, lang, lang === 'ja' ? [12, 13, 14] : [1, 2]) });
+  await h.experience.start(); await h.open(); h.experience.activate(); await h.experience.chooseLanguage();
+  assert.equal(h.last().selectedLanguage, 'zh-CN'); assert.equal(h.last().pageIndex, 0); assert.match(h.last().notice, /无对应节/);
+});
+test('language failure preserves source language and exact reading position, retry remains explicit', async () => {
+  let fail = true;
+  const h = harness({ readChapter: async (id, n, lang) => { if (lang === 'zh-CN' && fail) throw Error('自创网络失败'); return chapter(id, n, lang); } });
+  await h.experience.start(); await h.open(); await h.key('ArrowDown'); const old = h.last();
+  h.experience.activate(); await h.experience.chooseLanguage();
+  assert.equal(h.last().mode, 'bible-error'); assert.equal(h.last().selectedLanguage, 'ja');
+  assert.equal(h.last().pageIndex, old.pageIndex); assert.equal(h.last().line1, old.line1);
+  fail = false; await h.experience.activate(); assert.equal(h.last().selectedLanguage, 'zh-CN');
+});
+test('rapid swipes during chapter load produce only one next chapter request', async () => {
+  const pending = deferred();
+  const h = harness({ readChapter: (id, n, lang) => n === 2 ? pending.promise : Promise.resolve(chapter(id, n, lang)) });
+  await h.experience.start(); await h.open();
+  for (let i = 0, count = h.last().pageCount; i < count + 5; i++) await h.key('ArrowDown');
+  assert.equal(h.last().mode, 'bible-loading'); pending.resolve(chapter(1, 2)); await tick();
+  assert.equal(h.last().chapterNumber, 2); assert.equal(h.last().pageIndex, 0);
+});
+test('back cancels a pending chapter, hides and destroys never emit stale results', async () => {
+  const pending = deferred(); const h = harness({ readChapter: () => pending.promise });
+  await h.experience.start(); await h.books(); h.experience.activate(); const loading = h.experience.activate();
+  assert(h.experience.canHandleBack()); await h.books(); pending.resolve(chapter(1, 1)); await loading;
+  assert.equal(h.last().screen, 'books');
+  h.experience.hide(); const before = h.states.length; h.experience.handleKey('Enter'); assert.equal(h.states.length, before);
+  h.experience.show(); assert.equal(h.last().screen, 'books'); h.experience.destroy();
+  const end = h.states.length; h.experience.show(); await h.experience.showBooks(); assert.equal(h.states.length, end);
+});
+test('back from voice stops microphone and daily callbacks cannot replace the book catalog', async () => {
+  let callbacks, cancelled = 0;
+  const h = harness({ createVoiceInput: (value) => { callbacks = value; return { start() {}, cancel() { cancelled++; } }; } });
+  await h.experience.start(); h.experience.activate(); h.experience.chooseVoice();
+  assert.equal(h.last().mode, 'voice-listening'); await h.books(); assert(cancelled > 0);
+  callbacks.onFinal('明天'); assert.equal(h.last().screen, 'books'); assert.equal(h.timers.size, 0);
+});
+test('catalog errors do not block daily; retry is explicit and current module survives hide/show', async () => {
+  let fail = true;
+  const h = harness({ readBooks: async (lang) => { if (fail) throw Error('目录暂不可读'); return catalog(lang); } });
+  await h.experience.start(); assert.equal(h.last().module, 'daily'); await h.books();
+  assert.equal(h.last().mode, 'bible-error'); await h.key('ArrowUp'); assert.equal(h.last().mode, 'bible-error');
+  fail = false; await h.experience.activate(); assert.equal(h.last().bookCount, 66);
+  h.experience.activate(); h.experience.hide(); h.experience.show(); assert.equal(h.last().screen, 'chapters');
+});
+
+test('hide/show while replacing the catalog reloads the selected language rather than displaying old names', async () => {
+  const pending = deferred(); let reads = 0;
+  const h = harness({ readBooks: async (lang) => {
+    if (lang === 'zh-CN' && ++reads === 1) return pending.promise;
+    return catalog(lang);
+  } });
+  await h.experience.start(); await h.open();
+  await h.experience.returnDaily(); h.experience.activate(); await h.experience.chooseLanguage();
+  h.experience.handleBack(); await tick(); assert.equal(h.last().mode, 'bible-loading');
+  h.experience.hide(); await h.experience.show();
+  assert.equal(h.last().mode, 'library-list'); assert.match(h.last().line1, /^zh-CN /);
+  pending.resolve(catalog('zh-CN')); await tick(); assert.match(h.last().line1, /^zh-CN /);
+});
+
+test('a successful read pins and selects the last book while keeping all other books in canonical order', async () => {
+  const h = harness(); await h.experience.start(); await h.books();
+  for (let i = 0; i < 4; i++) await h.key('ArrowDown');
+  h.experience.activate(); await h.experience.activate(); assert.equal(h.last().bookId, 5);
+  await h.books(); assert.equal(h.last().bookId, 5); assert.equal(h.last().bookIndex, 0);
+  assert.match(h.last().line1, /书卷 5$/); assert.match(h.last().line2, /书卷 1$/); assert.match(h.last().line6, /书卷 6$/);
+  await h.key('ArrowDown'); h.experience.activate(); // Selecting a book alone must not replace the recent read.
+  await h.books(); assert.equal(h.last().bookId, 5);
+});
+test('remembered book identity survives a new session and a successful language switch', async () => {
+  const values = new Map([[RECENT_BOOK_KEY, '43']]);
+  const store = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const h = harness({ preferenceStore: store }); await h.experience.start(); await h.books();
+  assert.equal(h.last().bookId, 43); h.experience.activate(); await h.experience.activate();
+  h.experience.activate(); await h.experience.chooseLanguage(); await h.books();
+  assert.equal(h.last().selectedLanguage, 'zh-CN'); assert.equal(h.last().bookId, 43); assert.match(h.last().line1, /^zh-CN /);
+  assert.equal(values.get(RECENT_BOOK_KEY), '43'); await h.key('ArrowDown'); assert.equal(h.last().bookId, 1);
+});
+test('failed and cancelled chapter requests cannot replace the most recent successful book', async () => {
+  const pending = deferred(); let fail = true;
+  const values = new Map([[RECENT_BOOK_KEY, '5']]);
+  const h = harness({ preferenceStore: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
+    readChapter: async (id, n, lang) => { if (fail) throw Error('自创错误'); return pending.promise; } });
+  await h.experience.start(); await h.books(); await h.key('ArrowDown'); h.experience.activate(); await h.experience.activate();
+  assert.equal(h.last().mode, 'bible-error'); assert.equal(values.get(RECENT_BOOK_KEY), '5');
+  await h.books(); fail = false; await h.key('ArrowDown'); h.experience.activate(); const loading = h.experience.activate();
+  await h.books(); pending.resolve(chapter(1, 1)); await loading;
+  assert.equal(values.get(RECENT_BOOK_KEY), '5'); assert.equal(h.last().bookId, 5);
+});
+test('Bible reflow preserves the current source offset and clears slots outside the new layout', async () => {
+  const h = harness(); await h.experience.start(); await h.open(); await h.key('ArrowDown');
+  const source = chapter(1, 1), oldPages = buildDisplayBiblePages(source, { columns: 22, lines: 10 }).pages;
+  const offset = oldPages[h.last().pageIndex].start_utf16;
+  h.experience.setLayout({ columns: 18, lines: 8 });
+  const pages = buildDisplayBiblePages(source, { columns: 18, lines: 8 }).pages, current = pages[h.last().pageIndex];
+  assert(current.start_utf16 <= offset && offset < current.end_utf16);
+  assert.equal(h.last().rowCount, 8); for (let i = 9; i <= 16; i++) assert.equal(h.last()[`line${i}`], '');
+  h.experience.setLayout({ columns: 22, lines: 10 });
+  assert.equal(h.last().pageIndex, 1, 'round-trip layout keeps the original position');
+});

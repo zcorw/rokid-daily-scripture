@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rokid-daily-scripture",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-07",
+  "send_metrics": false,
+  "workers_dev": false,
+  "kv_namespaces": [
+    { "binding": "SCRIPTURE_KV", "id": "00000000000000000000000000000000", "remote": false }
+  ],
+  "d1_databases": [
+    { "binding": "BIBLE_DB", "database_name": "rokid-bible-library", "database_id": "00000000-0000-0000-0000-000000000000", "remote": false }
+  ],
+  "r2_buckets": [
+    { "binding": "BIBLE_BUCKET", "bucket_name": "rokid-bible-library", "remote": false }
+  ]
+}

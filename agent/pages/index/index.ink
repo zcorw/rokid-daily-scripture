@@ -1,0 +1,167 @@
+<script def>
+{
+  "navigationBarTitleText": "每日经文",
+  "target": "_blank",
+  "description": "默认打开每日经文，支持引用高亮、头动切换及跳转原文定位；返回键进入中日文圣经书卷、选章及全文阅读。",
+  "disableScroll": true,
+  "usingComponents": { "scripture-card": "/components/scripture-card/index" },
+  "schema": {
+    "data": {
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "description": "可选 YYYY-MM-DD 日期。用户未指定日期时省略此字段；空值或空白也按配置时区的今天（JST）处理。" },
+        "section": { "type": "string", "enum": ["scripture", "commentary"], "description": "首先展示经文或解说。" },
+        "lang": { "type": "string", "enum": ["ja", "zh-CN"], "description": "可选阅读语言：ja 为日文，zh-CN 为中文。省略时使用已保存的语言选择。" }
+      }
+    }
+  }
+}
+</script>
+
+<script setup>
+import config from '../../generated/config.js';
+import records from '../../generated/scriptures.js';
+import { createDataSource } from '../../lib/data-source.js';
+import { createLibraryExperience } from '../../lib/library-experience.js';
+import { createBibleDataSource } from '../../lib/bible-data-source.js';
+import { getAgentLayout, highlightLineFields, lineFields } from '../../lib/agent-layout.js';
+
+export default {
+  data: {
+    mode: 'reading', dateLabel: '', sectionLabel: '',
+    ...lineFields([]), ...highlightLineFields(), rowCount: 10, statusLabel: '正在读取…',
+    choiceIndex: 0, listRow: -1, module: 'daily',
+    hasCitation: false, citationLabel: '', canExit: true,
+    bookSearchVisible: false, searchFocused: false, searchText: '',
+    candidateDate: '', languageLabel: '', selectedLanguage: '', languagePersistence: 'session', voiceText: '', notice: ''
+  },
+  startHeadGesture() {
+    if (typeof this.enableWorldAwareness === 'function') {
+      try { this.enableWorldAwareness({ mode: 'normal' }); } catch { /* Head gesture unavailable on host. */ }
+    }
+  },
+  stopHeadGesture() {
+    if (typeof this.disableWorldAwareness === 'function') {
+      try { this.disableWorldAwareness(); } catch { /* World awareness already stopped. */ }
+    }
+  },
+  exitAgent() {
+    this.stopHeadGesture();
+    if (typeof wx !== 'undefined' && typeof wx.exitMiniProgram === 'function') {
+      try {
+        wx.exitMiniProgram({
+          fail: () => {
+            try { if (typeof window !== 'undefined' && typeof window.close === 'function') window.close(); } catch { /* Host controls close. */ }
+          },
+        });
+        return true;
+      } catch { /* Fallback to window.close below. */ }
+    }
+    if (typeof window !== 'undefined' && typeof window.close === 'function') {
+      try { window.close(); return true; } catch { /* Host controls close. */ }
+    }
+    return false;
+  },
+  onLoad(query) {
+    const layout = getAgentLayout();
+    this.layoutKey = layout.columns + ':' + layout.lines;
+    this.experience = createLibraryExperience({
+      layout,
+      ...createBibleDataSource({ config, bilingualPrefetch: true }),
+      readRecord: createDataSource({ config, records, bilingualPrefetch: true }), config,
+      onExit: () => this.exitAgent(),
+      onChange: (patch) => this.setData(patch)
+    });
+    this.startHeadGesture();
+    this.experience.start(query);
+  },
+  refreshLayout() {
+    if (!this.experience) return;
+    const layout = getAgentLayout(), key = layout.columns + ':' + layout.lines;
+    if (key !== this.layoutKey) { this.layoutKey = key; this.experience.setLayout(layout); }
+  },
+  onReady() { this.refreshLayout(); console.log('[RDS] RDS-AGENT-20261211-J'); },
+  onShow() { this.refreshLayout(); this.startHeadGesture(); if (this.experience) this.experience.show(); },
+  onTargetChanged() { this.refreshLayout(); },
+  onStatusBarChange() { this.refreshLayout(); },
+  onHide() { this.stopHeadGesture(); if (this.experience) this.experience.hide(); },
+  onUnload() { this.stopHeadGesture(); if (this.experience) this.experience.destroy(); this.experience = null; },
+  onHeadGesture(event) {
+    if (!this.experience) return;
+    const gesture = event?.gesture || event?.detail?.gesture || '';
+    if (this.experience.handleHeadGesture(gesture)) {
+      if (typeof event?.preventDefault === 'function') event.preventDefault();
+    }
+  },
+  onKeyUp(event) {
+    if (!this.experience) return;
+    this.refreshLayout();
+    const code = event.code;
+    if (code === 'Backspace') {
+      // Cancel the host default synchronously, before starting any internal navigation.
+      if (this.experience.canHandleBack()) { event.preventDefault(); this.experience.handleBack(); }
+      return;
+    }
+    if (code === 'ArrowDown' || code === 'ArrowUp' || code === 'Enter') {
+      event.preventDefault();
+      this.experience.handleKey(code);
+      return;
+    }
+    if (code === 'ArrowLeft' || code === 'ArrowRight') {
+      if (this.experience.handleKey(code)) event.preventDefault();
+    }
+  },
+  onReaderActivate() { if (this.experience) this.experience.activate(); },
+  onChooseCitation() { if (this.experience) this.experience.chooseCitation(); },
+  onChooseDate() { if (this.experience) this.experience.chooseDate(); },
+  onChooseLanguage() { if (this.experience) this.experience.chooseLanguage(); },
+  onChooseVoice() { if (this.experience) this.experience.chooseVoice(); },
+  onReturnDaily() { if (this.experience) this.experience.returnDaily(); },
+  onBookSearch() { if (this.experience) this.experience.startBookSearch(); },
+  onExitAgent() { if (this.experience) this.experience.chooseExit(); }
+};
+</script>
+
+<page>
+  <view class="reader-page">
+    <view class="card-host">
+      <scripture-card rowCount="{{rowCount}}" mode="{{mode}}" module="{{module}}" listRow="{{listRow}}" dateLabel="{{dateLabel}}" sectionLabel="{{sectionLabel}}" languagePersistence="{{languagePersistence}}"
+        line1="{{line1}}" line2="{{line2}}" line3="{{line3}}" line4="{{line4}}" statusLabel="{{statusLabel}}"
+        line5="{{line5}}" line6="{{line6}}" line7="{{line7}}" line8="{{line8}}" line9="{{line9}}" line10="{{line10}}" line11="{{line11}}" line12="{{line12}}" line13="{{line13}}" line14="{{line14}}" line15="{{line15}}" line16="{{line16}}"
+        line1Pre="{{line1Pre}}" line1Hl="{{line1Hl}}" line1Post="{{line1Post}}"
+        line2Pre="{{line2Pre}}" line2Hl="{{line2Hl}}" line2Post="{{line2Post}}"
+        line3Pre="{{line3Pre}}" line3Hl="{{line3Hl}}" line3Post="{{line3Post}}"
+        line4Pre="{{line4Pre}}" line4Hl="{{line4Hl}}" line4Post="{{line4Post}}"
+        line5Pre="{{line5Pre}}" line5Hl="{{line5Hl}}" line5Post="{{line5Post}}"
+        line6Pre="{{line6Pre}}" line6Hl="{{line6Hl}}" line6Post="{{line6Post}}"
+        line7Pre="{{line7Pre}}" line7Hl="{{line7Hl}}" line7Post="{{line7Post}}"
+        line8Pre="{{line8Pre}}" line8Hl="{{line8Hl}}" line8Post="{{line8Post}}"
+        line9Pre="{{line9Pre}}" line9Hl="{{line9Hl}}" line9Post="{{line9Post}}"
+        line10Pre="{{line10Pre}}" line10Hl="{{line10Hl}}" line10Post="{{line10Post}}"
+        line11Pre="{{line11Pre}}" line11Hl="{{line11Hl}}" line11Post="{{line11Post}}"
+        line12Pre="{{line12Pre}}" line12Hl="{{line12Hl}}" line12Post="{{line12Post}}"
+        line13Pre="{{line13Pre}}" line13Hl="{{line13Hl}}" line13Post="{{line13Post}}"
+        line14Pre="{{line14Pre}}" line14Hl="{{line14Hl}}" line14Post="{{line14Post}}"
+        line15Pre="{{line15Pre}}" line15Hl="{{line15Hl}}" line15Post="{{line15Post}}"
+        line16Pre="{{line16Pre}}" line16Hl="{{line16Hl}}" line16Post="{{line16Post}}"
+        choiceIndex="{{choiceIndex}}" hasCitation="{{hasCitation}}" citationLabel="{{citationLabel}}" canExit="{{canExit}}" candidateDate="{{candidateDate}}" languageLabel="{{languageLabel}}" voiceText="{{voiceText}}" notice="{{notice}}"
+        bookSearchVisible="{{bookSearchVisible}}" searchFocused="{{searchFocused}}" searchText="{{searchText}}"
+        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchoosedate="onChooseDate" bindchooselanguage="onChooseLanguage" bindchoosevoice="onChooseVoice" bindreturndaily="onReturnDaily" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
+    </view>
+  </view>
+</page>
+
+<style>
+.reader-page {
+  width: 100%;
+  height: 100%;
+  background-color: #000000;
+  color: #40ff5e;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+}
+.card-host { width: 100%; height: 100%; flex-shrink: 0; }
+scripture-card { display: block; width: 100%; height: 100%; }
+</style>

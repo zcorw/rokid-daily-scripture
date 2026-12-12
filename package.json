@@ -1,0 +1,29 @@
+{
+  "name": "rokid-daily-scripture",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "agent:prepare": "node scripts/prepare-agent.mjs",
+    "agent:check": "aix check agent",
+    "agent:build": "node scripts/build-agent.mjs",
+    "agent:test:data": "node scripts/check-agent-data.mjs",
+    "agent:preview": "node scripts/preview-agent.mjs",
+    "data:merge": "node scripts/merge-locales.mjs",
+    "bible:upload": "node scripts/upload-bible-r2.mjs --bucket rokid-bible-library",
+    "bible:import:remote": "wrangler d1 execute rokid-bible-library --remote --file data/bible/import.sql --config wrangler.local.production.jsonc",
+    "bible:import:local": "wrangler d1 execute rokid-bible-library --local --file data/bible/import.sql --config wrangler.local.jsonc --persist-to .wrangler/state",
+    "cloud:check": "wrangler deploy --dry-run --config wrangler.local.production.jsonc",
+    "cloud:deploy": "wrangler deploy --config wrangler.local.production.jsonc",
+    "kv:import:remote": "wrangler kv bulk put data/kv-bulk.bilingual.json --binding SCRIPTURE_KV --remote --config wrangler.local.production.jsonc",
+    "dev": "wrangler dev --local --config wrangler.local.jsonc --persist-to .wrangler/state --ip 127.0.0.1 --port 8787",
+    "kv:import:local": "wrangler kv bulk put data/kv-bulk.bilingual.json --binding SCRIPTURE_KV --local --config wrangler.local.jsonc --persist-to .wrangler/state"
+  },
+  "engines": {"node": ">=22.12.0"},
+  "devDependencies": {
+    "@yodaos-pkg/aix-cli": "0.13.0",
+    "@yodaos-pkg/ink": "0.21.1",
+    "wrangler": "4.171.1"
+  }
+}

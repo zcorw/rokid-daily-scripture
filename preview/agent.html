@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>每日经文 · Agent 预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b100d;color:#d4e4d9;font:16px/1.6 system-ui,sans-serif}
+main{max-width:900px;margin:36px auto;padding:24px}h1{font-size:28px;margin:0 0 8px}p{color:#9ab5a4}
+.controls{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:20px 0}button,input,select{font:inherit;color:inherit;background:#111c15;border:1px solid #3a6349;border-radius:6px;padding:6px 12px}
+button{cursor:pointer}button:focus-visible{outline:2px solid #40ff5e}.surface{padding:24px;background:#101a14;border:1px solid #294735;overflow:auto;border-radius:10px}
+canvas{display:block;background:#000;margin:auto;outline:none}#status{white-space:pre-wrap;font-size:13px;color:#9ab5a4;margin-top:16px}
+</style></head><body><main>
+<h1>每日经文与圣经</h1><p>原生 Ink 全屏 Agent 预览。支持每日经文引用高亮、头动切换与原文定位高亮，书卷列表支持语音模糊搜书。</p>
+<div class="controls"><label>日期 <input id="date" type="date" value="2026-12-07"></label>
+<label>日期参数 <select id="dateMode"><option value="omit">省略（今天）</option><option value="date">指定日期</option><option value="null">空值 null（今天）</option><option value="empty">空字符串（今天）</option></select></label>
+<label>语言参数 <select id="language"><option value="omit">沿用记忆 / 默认</option><option value="ja">日文 ja</option><option value="zh-CN">中文 zh-CN</option></select></label>
+<label>视口 <select id="profile"><option value="full">Agent 480×352</option><option value="narrow">Agent 448×352</option><option value="tall">Agent 480×512</option></select></label>
+<button id="open">打开日期</button><button id="up">上滑</button><button id="down">下滑</button><button id="toggle">单击 / 确认</button><button id="back">双击 / 返回书卷</button><button id="prevRef">上个引用</button><button id="nextRef">下个引用（摇头/点头）</button>
+<label>语音宿主 <select id="speech"><option value="none">未配置（验证错误提示）</option><option value="mock">模拟识别（不录音）</option></select></label>
+<label>模拟识别文本 <input id="transcript" value="明天"></label></div>
+<div class="surface"><canvas id="canvas" tabindex="0" aria-label="每日经文原生画布"></canvas></div><div id="status">正在加载本地官方运行时…</div>
+<script type="module">
+import { createInkView, getInkVersion } from '/runtime/index.js';
+const status=document.querySelector('#status');let view;let busy=false;
+const profiles={full:[480,352],narrow:[448,352],tall:[480,512]};
+async function open(){
+ if(busy)return;busy=true;status.textContent='正在打开…';
+ try{
+  if(view)view.destroy();
+  const old=document.querySelector('#canvas'),canvas=old.cloneNode();old.replaceWith(canvas);
+  const [width,height]=profiles[document.querySelector('#profile').value];canvas.style.width=width+'px';canvas.style.height=height+'px';
+  const mock=document.querySelector('#speech').value==='mock';
+  const params=new URLSearchParams({speech:mock?'mock':'none',transcript:document.querySelector('#transcript').value});
+  const response=await fetch('/bundle?'+params);if(!response.ok)throw Error('无法加载本地 Agent');
+  view=await createInkView({width,height,canvas,scaleFactor:devicePixelRatio||1,layoutMode:'bounded',appFps:30});
+  view.bindDomEvents({canvas});
+  if(typeof view.setOnCloseRequested==='function')view.setOnCloseRequested((info)=>{status.textContent='Agent 已请求退出（source: '+(info?.source||'unknown')+'）';return true;});
+  if(typeof view.setOnClosed==='function')view.setOnClosed((info)=>{status.textContent='Agent 已退出（source: '+(info?.source||'unknown')+'）';});
+  const mode=document.querySelector('#dateMode').value;
+  const query=mode==='omit'?{}:{date:mode==='null'?null:mode==='empty'?'':document.querySelector('#date').value};
+  const language=document.querySelector('#language').value;if(language!=='omit')query.lang=language;
+  view.openBundle({appId:'daily-scripture-preview',files:await response.json(),initialPage:'pages/index/index',query,hostOptions:{initialTarget:'_blank'}});
+  canvas.focus();status.textContent='Ink '+getInkVersion()+' · '+width+'×'+height+' · 每日经文进入新页自动高亮首处括号引用，左右键（真机为 AIUI 摇头/点头头动）切换本页引用；单击菜单顶部“跳转原文”再次点击直达引用节并高亮，双击返回原每日页。Backspace 进入书卷并支持顶部语音搜书。语音宿主：'+(mock?'模拟应用语音流程，不录音，不调用原生 ASR':'未配置；可验证授权/服务错误')+'。真机头动、双击映射、麦克风和跨启动记忆待验收。';
+ }catch(error){status.textContent='预览失败：'+error.message;console.error(error)}finally{busy=false}
+}
+function key(code){const canvas=document.querySelector('#canvas');canvas.focus();canvas.dispatchEvent(new KeyboardEvent('keydown',{code,key:code,bubbles:true,cancelable:true}));canvas.dispatchEvent(new KeyboardEvent('keyup',{code,key:code,bubbles:true,cancelable:true}))}
+document.querySelector('#open').onclick=open;document.querySelector('#profile').onchange=open;document.querySelector('#speech').onchange=open;
+for(const [id,code] of [['#up','ArrowUp'],['#down','ArrowDown'],['#toggle','Enter'],['#back','Backspace'],['#prevRef','ArrowLeft'],['#nextRef','ArrowRight']]){const b=document.querySelector(id);b.onmousedown=(e)=>e.preventDefault();b.onclick=()=>key(code);}
+open();
+</script></main></body></html>

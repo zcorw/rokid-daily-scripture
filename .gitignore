@@ -1,0 +1,22 @@
+# Source publications and content-derived data must stay out of Git.
+*.epub
+*.EPUB
+/data/
+/private/
+/work/
+/outputs/
+/node_modules/
+/.wrangler/
+/.dev.vars*
+/.env*
+/wrangler.local.*
+/wrangler.json
+/wrangler.jsonc
+/wrangler.toml
+__pycache__/
+*.py[cod]
+*.log
+/agent/generated/
+/agent/.aix/
+/agent.config.local.json
+/dist/

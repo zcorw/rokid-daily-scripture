@@ -1,0 +1,13 @@
+{
+  "agentName": "每日经文",
+  "agentDesc": "阅读中日文每日经文，或按书卷和章节浏览圣经原文，支持语言切换和连续跨章阅读。",
+  "pages": ["pages/index/index"],
+  "entryPagePath": "pages/index/index",
+  "permissions": ["RECORD_AUDIO", "INTERNET"],
+  "engine": "*",
+  "window": {
+    "navigationBarTitleText": "每日经文",
+    "navigationBarBackgroundColor": "#000000",
+    "viewport": { "width": "device-width" }
+  }
+}

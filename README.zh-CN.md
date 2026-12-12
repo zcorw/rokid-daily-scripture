@@ -1,0 +1,100 @@
+# Rokid 每日经文
+
+[English](README.md) | 简体中文
+
+## 项目目的
+
+面向 Rokid 智能眼镜的中日双语（`zh-CN` / `ja`）每日经文与圣经全文阅读 Agent，后端由轻量的 Cloudflare Worker（KV + R2 + D1）提供数据服务。
+
+出版物原文由用户提供的本地源文件转换并托管在 Cloudflare 上，眼镜端 `.aix` 安装包仅包含阅读逻辑与界面，保持轻量。
+
+## 功能说明
+
+- **每日经文与解说**：启动默认展示当天经文（支持配置固定时区，默认 JST / `UTC+09:00`），支持手动调整日期、中文语音指定日期（`SpeechRecognition`）以及中日文切换。
+- **引用高亮与原文跳转**：每日经文每进入新页自动高亮首处圣经引用；支持通过头动（`shake` 摇头 / `nod` 点头）在本页引用间切换；单击打开菜单后，顶部新增 **跳转原文** 按钮，再次点击直达对应章节与目标节并高亮经文，双击返回原每日经文页。
+- **66 卷圣经全文阅读**：每日经文页双击进入 66 卷书卷列表 → 选章 → 全章阅读，正文行内标注节号（`[1]`、`[2]`…），支持同卷跨章翻页、按真实节号切换中日文，以及最近阅读书卷自动置顶。
+- **书卷语音模糊搜索**：书卷列表顶部提供显式 **语音搜书** 入口，支持中日文书名、常见简称、卷次编号及保守错字模糊匹配。
+- **中日双语并行预取与缓存**：请求每日经文、书卷目录或章节时并行预取另一语言并缓存在内存中，切换语言直接命中缓存，避免重复请求网络。
+- **操作菜单退出与全屏排版**：每日经文与圣经阅读的操作菜单底部均提供 **退出 Agent** 按钮（优先调用 `wx.exitMiniProgram`，失败时回退 `window.close`），阅读界面按 Agent 可用视口自适应分页。
+
+## 数据生成（Agent 协议）
+
+原始出版物、生成数据（`data/`）、本地配置（`wrangler.local.*`、`agent.config.local.json`）及构建产物（`agent/generated/`、`dist/`）均通过 `.gitignore` 排除在仓库外。
+
+由于不同使用者手头的每日经文或圣经文档格式可能不同（EPUB、SQLite、JSON、HTML、Markdown、TXT 等），本项目将数据生成规范沉淀为一份 **AI Agent 协议文档：[DATA_AGENT.md](DATA_AGENT.md)**：
+
+1. 在本地准备好你自己的日文（`ja`）和/或简体中文（`zh-CN`）每日经文及圣经源文件。
+2. 将 **[DATA_AGENT.md](DATA_AGENT.md)** 与你的源文件路径交给任意 AI 编程 Agent，例如直接发送：
+   > 请阅读 `DATA_AGENT.md`，根据我位于 `<你的源文件路径>` 的文档生成 `data/kv-bulk.bilingual.json` 和 `data/bible/`，并完成协议中要求的全部校验。
+3. AI 会根据你当时的实际文档结构编写转换逻辑，产出完全符合本仓库 Worker 与 Agent 校验标准的目标数据文件（`data/kv-bulk.bilingual.json`、`data/bible/r2/`、`data/bible/upload-manifest.json`、`data/bible/import.sql`），并自动运行本仓库的真实校验器核验通过。
+
+> 如果你的每日经文源文件本身已符合原版 EPUB 结构，也可直接参考或使用 `scripts/` 中保留的参考脚本（`convert_epub.py`、`merge-locales.mjs`）。
+
+## 部署方式
+
+### 环境要求
+
+- **Node.js** 22.12+ 及 npm（`wrangler`、`@yodaos-pkg/aix-cli`、`@yodaos-pkg/ink` 已在 `package.json` 中锁定）
+- **Python** 3.11+（可选，仅运行 Python 转换脚本时需要）
+
+```powershell
+npm ci
+```
+
+### 1. 部署 Cloudflare Worker（KV + R2 + D1）
+
+复制 `wrangler.production.example.jsonc` 为 `wrangler.local.production.jsonc`，填入你的 Cloudflare KV（`SCRIPTURE_KV`）、R2（`BIBLE_BUCKET`）和 D1（`BIBLE_DB`）绑定信息，然后上传上述生成数据并部署：
+
+```powershell
+# 导入每日经文到 KV
+npm run kv:import:remote
+
+# 上传圣经分片到 R2 并导入 D1 索引
+npm run bible:upload
+npm run bible:import:remote
+
+# 部署 Worker
+npm run cloud:deploy
+```
+
+Worker 提供的主要接口：
+- `GET /?date=YYYY-MM-DD&lang=ja|zh-CN`：获取指定日期的每日经文
+- `GET /bible/books?lang=zh-CN|ja[&book=<编号|书名>]`：获取书卷目录或章数
+- `GET /bible/chapter?book=<编号|书名>&chapter=<章>[&lang=zh-CN|ja][&verse=<节>]`：获取整章 JSON
+- `GET /bible/read?book=<编号|书名>&chapter=<章>[&lang=zh-CN|ja][&verse=<节>]`：整章 HTML 阅读页
+
+### 2. 构建并导入 Rokid Agent（`.aix`）
+
+复制 `agent.config.example.json` 为 `agent.config.local.json`，将 `apiUrl` 改为已部署的 Worker HTTPS 地址：
+
+```json
+{
+  "mode": "api",
+  "apiUrl": "https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev",
+  "dateOverride": "",
+  "defaultLanguage": "ja",
+  "utcOffsetMinutes": 540,
+  "timeZoneLabel": "JST",
+  "requestTimeoutMs": 10000
+}
+```
+
+运行测试并打包 Agent（自动生成 `agent/generated/` 与 `dist/rokid-daily-scripture-agent.aix`）：
+
+```powershell
+npm test
+npm run agent:build
+```
+
+将生成的 `dist/rokid-daily-scripture-agent.aix` 导入 Rokid AIUI Studio，并通过 Hi Rokid 同步至眼镜。
+
+### 本地调试与预览
+
+```powershell
+# 启动本地 Worker（需先复制 wrangler.example.jsonc 为 wrangler.local.jsonc）
+npm run kv:import:local
+npm run dev
+
+# 启动本地原生 Ink 网页预览（http://127.0.0.1:4174）
+npm run agent:preview
+```

@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rokid-daily-scripture",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-07",
+  "send_metrics": false,
+  "workers_dev": true,
+  "preview_urls": false,
+  "account_id": "YOUR_CLOUDFLARE_ACCOUNT_ID",
+  "kv_namespaces": [
+    { "binding": "SCRIPTURE_KV", "id": "YOUR_KV_NAMESPACE_ID" }
+  ],
+  "d1_databases": [
+    { "binding": "BIBLE_DB", "database_name": "rokid-bible-library", "database_id": "YOUR_D1_DATABASE_ID" }
+  ],
+  "r2_buckets": [
+    { "binding": "BIBLE_BUCKET", "bucket_name": "YOUR_BIBLE_R2_BUCKET" }
+  ]
+}

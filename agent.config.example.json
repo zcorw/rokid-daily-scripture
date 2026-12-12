@@ -1,0 +1,9 @@
+{
+  "mode": "api",
+  "apiUrl": "https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev",
+  "dateOverride": "",
+  "defaultLanguage": "ja",
+  "utcOffsetMinutes": 540,
+  "timeZoneLabel": "JST",
+  "requestTimeoutMs": 10000
+}
