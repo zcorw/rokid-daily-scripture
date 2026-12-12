@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLibraryExperience } from '../agent/lib/library-experience.js';
-import { RECENT_BOOK_KEY } from '../agent/lib/recent-book.js';
+import { READING_HISTORY_KEY } from '../agent/lib/reading-history.js';
 
 // Only catalog titles and self-authored text. No publication paragraphs in fixtures.
 const titles = { 5: ['申命记', '申命記'], 40: ['马太福音', 'マタイによる福音書'],
@@ -11,8 +11,9 @@ function catalog(lang) { return { books: Array.from({ length: 66 }, (_, i) => ({
   name: titles[i + 1]?.[lang === 'ja' ? 1 : 0] || `自创书 ${i + 1}`, chapter_count: 3 })) }; }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
+const SEED_HISTORY = JSON.stringify([{ book_id: 5, chapter: 1, pageIndex: 0, offsetUtf16: 0, verse: 1, lang: 'zh-CN', columns: 22, lines: 10, updatedAt: 100 }]);
 function harness(overrides = {}) {
-  const states = [], voices = [], chapterReads = [], values = new Map([[RECENT_BOOK_KEY, '5']]);
+  const states = [], voices = [], chapterReads = [], values = new Map([[READING_HISTORY_KEY, SEED_HISTORY]]);
   const experience = createLibraryExperience({ config: { defaultLanguage: 'zh-CN', utcOffsetMinutes: 540 },
     now: () => Date.parse('2026-12-09T01:00:00Z'),
     readRecord: async (date, language) => ({ schema_version: 1, date, language,
@@ -33,10 +34,10 @@ function harness(overrides = {}) {
   };
 }
 
-test('the recent book remains first and recording starts only at the explicit header entry', async () => {
-  const h = harness(); await h.open(); assert.equal(h.last().bookId, 5); assert.equal(h.voices.length, 0);
-  assert(h.last().bookSearchVisible); h.experience.handleKey('ArrowUp');
-  assert.equal(h.last().searchFocused, true); assert.equal(h.last().listRow, -1); assert.equal(h.last().bookId, 5);
+test('catalog starts in canonical order and recording starts only at the explicit header entry', async () => {
+  const h = harness(); await h.open(); assert.equal(h.last().bookId, 1); assert.equal(h.voices.length, 0);
+  assert(h.last().bookSearchVisible); assert(h.last().historyVisible); h.experience.handleKey('ArrowUp');
+  assert.equal(h.last().searchFocused, true); assert.equal(h.last().listRow, -1); assert.equal(h.last().bookId, 1);
   h.experience.handleKey('Enter'); assert.equal(h.voices.length, 1); assert.equal(h.voices[0].starts, 1);
   assert.equal(h.voices[0].callbacks.lang, 'zh-CN'); assert.equal(h.last().mode, 'book-search-listening');
   h.experience.handleKey('Enter'); assert.equal(h.voices[0].stops, 1); assert.equal(h.chapterReads.length, 0);
@@ -48,23 +49,23 @@ test('partial results do not search; final results require a book selection befo
   h.voices[0].callbacks.onState('idle'); await h.final('约翰');
   assert.equal(h.last().mode, 'library-list'); assert.equal(h.last().bookCount, 4); assert.equal(h.last().screen, 'books');
   assert.equal(h.chapterReads.length, 0); assert(h.voices[0].cancels > 0);
-  assert.equal(h.values.get(RECENT_BOOK_KEY), '5');
+  assert.equal(h.values.get(READING_HISTORY_KEY), SEED_HISTORY);
   h.experience.activate(); assert.equal(h.last().screen, 'chapters'); assert.equal(h.chapterReads.length, 0);
-  assert.equal(h.values.get(RECENT_BOOK_KEY), '5'); h.experience.destroy();
+  assert.equal(h.values.get(READING_HISTORY_KEY), SEED_HISTORY); h.experience.destroy();
 });
-test('back clears search results and restores the full recent-first catalog before host exit', async () => {
+test('back clears search results and restores the full canonical catalog before host exit', async () => {
   const h = harness(); await h.open(); h.experience.startBookSearch(); await h.final('约翰福音');
   assert.equal(h.last().bookId, 43); assert(h.experience.canHandleBack());
   assert(h.experience.handleBack()); await tick();
-  assert.equal(h.last().bookCount, 66); assert.equal(h.last().bookId, 5); assert.equal(h.last().searchText, '');
+  assert.equal(h.last().bookCount, 66); assert.equal(h.last().bookId, 1); assert.equal(h.last().searchText, '');
   assert.equal(h.experience.canHandleBack(), false); assert.equal(h.experience.handleBack(), false); h.experience.destroy();
 });
-test('no match and permission/service failure retain explicit retry without changing recent history', async () => {
+test('no match and permission/service failure retain explicit retry without changing reading history', async () => {
   const h = harness(); await h.open(); h.experience.startBookSearch(); await h.final('今天天气很好');
   assert.equal(h.last().mode, 'book-search-empty'); assert.equal(h.chapterReads.length, 0);
   h.experience.activate(); assert.equal(h.voices.length, 2);
   h.voices[1].callbacks.onError({ message: '未获得录音权限' }); assert.equal(h.last().mode, 'book-search-error');
-  assert.equal(h.values.get(RECENT_BOOK_KEY), '5'); assert.match(h.last().notice, /权限/); h.experience.destroy();
+  assert.equal(h.values.get(READING_HISTORY_KEY), SEED_HISTORY); assert.match(h.last().notice, /权限/); h.experience.destroy();
 });
 test('cancel, hide, restart and destroy abort capture and ignore every late callback', async () => {
   for (const action of ['back', 'hide', 'start', 'destroy']) {
@@ -84,7 +85,7 @@ test('late supplemental catalog cannot overwrite a cancelled search and its fail
   const h = harness({ readBooks: (lang) => lang === 'ja' ? pending.promise : Promise.resolve(catalog(lang)) });
   await h.open(); h.experience.startBookSearch(); h.voices[0].callbacks.onFinal('约翰福音'); await tick();
   assert.equal(h.last().mode, 'book-search-loading'); h.experience.handleBack(); await tick();
-  pending.resolve(catalog('ja')); await tick(); assert.equal(h.last().bookCount, 66); assert.equal(h.last().bookId, 5);
+  pending.resolve(catalog('ja')); await tick(); assert.equal(h.last().bookCount, 66); assert.equal(h.last().bookId, 1);
   h.experience.destroy();
   const failed = harness({ readBooks: async (lang) => { if (lang === 'ja') throw Error('supplemental catalog unavailable'); return catalog(lang); } });
   await failed.open(); failed.experience.startBookSearch(); await failed.final('马太福音');
@@ -95,7 +96,7 @@ test('a Chinese search displays candidates in the current Japanese content langu
   await h.open(); h.experience.startBookSearch(); await h.final('约翰福音');
   assert.equal(h.last().selectedLanguage, 'ja'); assert.equal(h.last().line1, 'ヨハネによる福音書'); h.experience.destroy();
 });
-test('opening a chapter from a search result restores the full catalog and updates recent-book memory only on commit', async () => {
+test('opening a chapter from a search result restores the full catalog and records reading history only on commit', async () => {
   const chapter = (book_id, number, lang) => {
     const text = '自创章正文。';
     return { schema_version: 1, book_id, chapter: number, lang, text,
@@ -107,9 +108,11 @@ test('opening a chapter from a search result restores the full catalog and updat
   h.experience.handleKey('ArrowDown'); assert.equal(h.last().bookId, 62);
   h.experience.activate(); assert.equal(h.last().screen, 'chapters');
   assert.equal(h.last().bookId, 62); assert.equal(h.last().bookCount, 66);
-  assert.equal(h.values.get(RECENT_BOOK_KEY), '5');
+  assert.equal(h.values.get(READING_HISTORY_KEY), SEED_HISTORY);
   await h.experience.activate(); assert.equal(h.last().screen, 'chapter'); assert.equal(h.last().bookId, 62);
-  assert.equal(h.values.get(RECENT_BOOK_KEY), '62');
+  const history = JSON.parse(h.values.get(READING_HISTORY_KEY));
+  assert.equal(history[0].book_id, 62); assert.equal(history[0].chapter, 1);
+  assert.equal(history[1].book_id, 5);
   h.experience.handleBack(); await tick();
-  assert.equal(h.last().bookCount, 66); assert.equal(h.last().bookId, 62); h.experience.destroy();
+  assert.equal(h.last().bookCount, 66); assert.equal(h.last().bookId, 1); h.experience.destroy();
 });

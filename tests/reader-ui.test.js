@@ -25,7 +25,7 @@ function pageHarness() {
   const config = { mode: 'bundled', utcOffsetMinutes: 540, timeZoneLabel: 'JST' };
   const records = { '2026-12-08': { date: '2026-12-08', text: '自作テスト資料。' } };
   const readRecord = async () => records['2026-12-08'];
-  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'activate', 'chooseCitation', 'chooseDate', 'chooseLanguage', 'chooseVoice', 'chooseViewport', 'chooseExit', 'returnDaily', 'startBookSearch', 'setHostViewport']
+  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'activate', 'chooseCitation', 'chooseDate', 'chooseLanguage', 'chooseVoice', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
     .map((name) => [name, (...args) => calls.push([name, ...args])]));
   experience.canHandleBack = () => false;
   const page = definition(pageSource, {
@@ -241,11 +241,14 @@ test('the component boundary isolates date voice and the conditional book-search
   assert.match(pageSource, /bindchoosevoice="onChooseVoice"/);
 });
 
-test('the explicit book-search entry forwards a single independent event', () => {
-  const h = cardHarness('library-list'); h.instance.searchBooks(); assert.deepEqual(h.events, ['searchbooks']);
+test('the explicit book-search and reading-history entries forward independent events', () => {
+  const h = cardHarness('library-list'); h.instance.searchBooks(); h.instance.openHistory(); assert.deepEqual(h.events, ['searchbooks', 'openhistory']);
   const page = pageHarness(); page.instance.onLoad(); page.calls.length = 0;
-  page.instance.onBookSearch(); assert.deepEqual(page.calls, [['startBookSearch']]);
+  page.instance.onBookSearch(); page.instance.onOpenHistory(); assert.deepEqual(page.calls, [['startBookSearch'], ['openHistory']]);
   assert.match(pageSource, /bindsearchbooks="onBookSearch"/);
+  assert.match(pageSource, /bindopenhistory="onOpenHistory"/);
+  const template = cardSource.match(/<template>\s*([\s\S]*?)<\/template>/)[1];
+  assert.match(template, /<view\b[^>]*ink:if="\{\{historyVisible\}\}"[^>]*catchtap="openHistory"/);
   const loading = cardHarness('book-search-loading'); loading.instance.activateReader(); assert.deepEqual(loading.events, []);
 });
 

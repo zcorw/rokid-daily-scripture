@@ -12,10 +12,10 @@ Publication text is converted locally from user-supplied sources and hosted on C
 
 - **Daily Scripture & Commentary**: Opens today's entry by default (configurable fixed timezone, default JST / `UTC+09:00`), supporting manual date adjustment, Chinese voice date input (`SpeechRecognition`), and `zh-CN` / `ja` switching.
 - **Inline Citation Highlight & Jump-to-Verse**: Automatically highlights the first Bible citation on each daily page; supports head gestures (`shake` / `nod`) to cycle citations on the page, a top-of-menu **跳转原文** action to jump directly to the cited chapter/verse with inline verse highlighting, and double-tap return back to the daily page.
-- **Full 66-Book Bible Library**: Double-tap from daily reading to browse all 66 books → chapters → full-chapter reading with inline verse numbers (`[1]`, `[2]`, …), same-book cross-chapter paging, verse-aligned language switching, and recent-book pinning.
+- **Full 66-Book Bible Library & Reading History**: Double-tap from daily reading to browse all 66 books in canonical order → chapters → full-chapter reading with inline verse numbers (`[1]`, `[2]`, …), same-book cross-chapter paging, and verse-aligned language switching. A dedicated **历史** entry in the book-list header tracks the last 10 `(book, chapter)` reads (merging duplicates) and automatically resumes at the last viewed page.
 - **Voice Fuzzy Book Search**: Explicit **语音搜书** trigger in the book-list header supporting Chinese/Japanese book names, common abbreviations, numbered volumes, and conservative fuzzy matching.
 - **Bilingual Prefetch & Caching**: Fetches both `zh-CN` and `ja` in parallel and caches recent dates, catalogs, and chapters in memory so switching languages avoids redundant network requests.
-- **Unified Action Menus & Exit**: Every action menu (daily reading and Bible reading) includes an **退出 Agent** button at the bottom (`wx.exitMiniProgram` with `window.close` fallback) alongside full-screen adaptive pagination.
+- **Customizable Viewport & Action Menus**: Both action menus include **视窗设置** (interactively adjust reading height and vertical position with a live green preview frame, automatic repagination, and persistence) plus a bottom **退出 Agent** button (`wx.exitMiniProgram` with `window.close` fallback).
 
 ## Data Generation (Agent Protocol)
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLibraryExperience } from '../agent/lib/library-experience.js';
 import { buildDisplayBiblePages } from '../agent/lib/bible-reader-model.js';
-import { RECENT_BOOK_KEY } from '../agent/lib/recent-book.js';
+import { READING_HISTORY_KEY } from '../agent/lib/reading-history.js';
 
 // Invented text only, including multi-page chapters and a deliberately absent verse.
 const catalog = (lang) => ({ books: Array.from({ length: 66 }, (_, i) => ({ book_id: i + 1,
@@ -151,34 +151,43 @@ test('hide/show while replacing the catalog reloads the selected language rather
   pending.resolve(catalog('zh-CN')); await tick(); assert.match(h.last().line1, /^zh-CN /);
 });
 
-test('a successful read pins and selects the last book while keeping all other books in canonical order', async () => {
+test('reading a book keeps the 66-book catalog in canonical order without pinning', async () => {
   const h = harness(); await h.experience.start(); await h.books();
   for (let i = 0; i < 4; i++) await h.key('ArrowDown');
   h.experience.activate(); await h.experience.activate(); assert.equal(h.last().bookId, 5);
-  await h.books(); assert.equal(h.last().bookId, 5); assert.equal(h.last().bookIndex, 0);
-  assert.match(h.last().line1, /书卷 5$/); assert.match(h.last().line2, /书卷 1$/); assert.match(h.last().line6, /书卷 6$/);
-  await h.key('ArrowDown'); h.experience.activate(); // Selecting a book alone must not replace the recent read.
-  await h.books(); assert.equal(h.last().bookId, 5);
+  await h.books(); assert.equal(h.last().bookId, 1); assert.equal(h.last().bookIndex, 0);
+  assert.match(h.last().line1, /书卷 1$/); assert.match(h.last().line5, /书卷 5$/);
+  assert.equal(h.last().historyCount, 1);
+  // Opening book chapters without loading a chapter must not add a history record.
+  await h.key('ArrowDown'); h.experience.activate();
+  await h.books(); assert.equal(h.last().bookId, 1); assert.equal(h.last().historyCount, 1);
 });
-test('remembered book identity survives a new session and a successful language switch', async () => {
-  const values = new Map([[RECENT_BOOK_KEY, '43']]);
+test('reading history survives a new session and reflects language switch cleanly', async () => {
+  const values = new Map();
   const store = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
-  const h = harness({ preferenceStore: store }); await h.experience.start(); await h.books();
-  assert.equal(h.last().bookId, 43); h.experience.activate(); await h.experience.activate();
-  h.experience.activate(); await h.experience.chooseLanguage(); await h.books();
-  assert.equal(h.last().selectedLanguage, 'zh-CN'); assert.equal(h.last().bookId, 43); assert.match(h.last().line1, /^zh-CN /);
-  assert.equal(values.get(RECENT_BOOK_KEY), '43'); await h.key('ArrowDown'); assert.equal(h.last().bookId, 1);
+  const h1 = harness({ preferenceStore: store }); await h1.experience.start(); await h1.books();
+  for (let i = 0; i < 42; i++) await h1.key('ArrowDown');
+  h1.experience.activate(); await h1.experience.activate();
+  await h1.key('ArrowDown');
+  h1.experience.activate(); await h1.experience.chooseLanguage(); await h1.books();
+  assert.equal(h1.last().selectedLanguage, 'zh-CN'); assert.equal(h1.last().bookId, 1); assert.match(h1.last().line1, /^zh-CN /);
+  const saved = JSON.parse(values.get(READING_HISTORY_KEY));
+  assert.equal(saved.length, 1); assert.equal(saved[0].book_id, 43); assert.equal(saved[0].chapter, 1);
+  // New session inherits persisted history without pinning book 43 to the catalog top.
+  const h2 = harness({ preferenceStore: store }); await h2.experience.start(); await h2.books();
+  assert.equal(h2.last().bookId, 1); assert.equal(h2.last().historyCount, 1);
 });
-test('failed and cancelled chapter requests cannot replace the most recent successful book', async () => {
+test('failed and cancelled chapter requests cannot pollute reading history', async () => {
   const pending = deferred(); let fail = true;
-  const values = new Map([[RECENT_BOOK_KEY, '5']]);
+  const seed = JSON.stringify([{ book_id: 5, chapter: 2, pageIndex: 1, offsetUtf16: 40, verse: 1, lang: 'ja', columns: 22, lines: 10, updatedAt: 100 }]);
+  const values = new Map([[READING_HISTORY_KEY, seed]]);
   const h = harness({ preferenceStore: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
     readChapter: async (id, n, lang) => { if (fail) throw Error('自创错误'); return pending.promise; } });
   await h.experience.start(); await h.books(); await h.key('ArrowDown'); h.experience.activate(); await h.experience.activate();
-  assert.equal(h.last().mode, 'bible-error'); assert.equal(values.get(RECENT_BOOK_KEY), '5');
+  assert.equal(h.last().mode, 'bible-error'); assert.equal(values.get(READING_HISTORY_KEY), seed);
   await h.books(); fail = false; await h.key('ArrowDown'); h.experience.activate(); const loading = h.experience.activate();
   await h.books(); pending.resolve(chapter(1, 1)); await loading;
-  assert.equal(values.get(RECENT_BOOK_KEY), '5'); assert.equal(h.last().bookId, 5);
+  assert.equal(values.get(READING_HISTORY_KEY), seed); assert.equal(h.last().bookId, 1);
 });
 test('Bible reflow preserves the current source offset and clears slots outside the new layout', async () => {
   const h = harness(); await h.experience.start(); await h.open(); await h.key('ArrowDown');

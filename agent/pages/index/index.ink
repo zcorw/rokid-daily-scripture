@@ -33,7 +33,7 @@ export default {
     choiceIndex: 0, listRow: -1, module: 'daily',
     hasCitation: false, citationLabel: '', canAdjustViewport: true, viewportEditing: false,
     viewportHeight: 352, viewportTop: 0, menuStart: 0, menuEnd: 8, canExit: true,
-    bookSearchVisible: false, searchFocused: false, searchText: '',
+    bookSearchVisible: false, historyVisible: false, searchFocused: false, historyFocused: false, searchText: '',
     candidateDate: '', languageLabel: '', selectedLanguage: '', languagePersistence: 'session', voiceText: '', notice: ''
   },
   startHeadGesture() {
@@ -119,6 +119,7 @@ export default {
   onChooseVoice() { if (this.experience) this.experience.chooseVoice(); },
   onChooseViewport() { if (this.experience) this.experience.chooseViewport(); },
   onReturnDaily() { if (this.experience) this.experience.returnDaily(); },
+  onOpenHistory() { if (this.experience) this.experience.openHistory(); },
   onBookSearch() { if (this.experience) this.experience.startBookSearch(); },
   onExitAgent() { if (this.experience) this.experience.chooseExit(); }
 };
@@ -147,8 +148,8 @@ export default {
         line15Pre="{{line15Pre}}" line15Hl="{{line15Hl}}" line15Post="{{line15Post}}"
         line16Pre="{{line16Pre}}" line16Hl="{{line16Hl}}" line16Post="{{line16Post}}"
         choiceIndex="{{choiceIndex}}" hasCitation="{{hasCitation}}" citationLabel="{{citationLabel}}" canAdjustViewport="{{canAdjustViewport}}" viewportEditing="{{viewportEditing}}" menuStart="{{menuStart}}" menuEnd="{{menuEnd}}" canExit="{{canExit}}" candidateDate="{{candidateDate}}" languageLabel="{{languageLabel}}" voiceText="{{voiceText}}" notice="{{notice}}"
-        bookSearchVisible="{{bookSearchVisible}}" searchFocused="{{searchFocused}}" searchText="{{searchText}}"
-        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchoosedate="onChooseDate" bindchooselanguage="onChooseLanguage" bindchoosevoice="onChooseVoice" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
+        bookSearchVisible="{{bookSearchVisible}}" historyVisible="{{historyVisible}}" searchFocused="{{searchFocused}}" historyFocused="{{historyFocused}}" searchText="{{searchText}}"
+        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchoosedate="onChooseDate" bindchooselanguage="onChooseLanguage" bindchoosevoice="onChooseVoice" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindopenhistory="onOpenHistory" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
     </view>
   </view>
 </page>
