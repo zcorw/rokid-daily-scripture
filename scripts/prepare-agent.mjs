@@ -61,7 +61,7 @@ export async function prepareAgent({ bulk = 'data/kv-bulk.bilingual.json', confi
   const report = { mode: config.mode, recordCount: Object.keys(records).length, firstDate: Object.keys(records).sort()[0] || null,
     lastDate: Object.keys(records).sort().at(-1) || null, bulkPath: bulk, bulkSha256, totalReadingPages: totalPages, localizedRecordCount, languages,
     previewProfile: { family: 'immersive-agent', width: 480, height: 352, fixedHardwareSize: false },
-    buildDate: config.buildDate, dateOverride: config.dateOverride || null, marker: 'RDS-AGENT-20261211-J' };
+    buildDate: config.buildDate, dateOverride: config.dateOverride || null, marker: 'RDS-AGENT-20261212-K' };
   await writeFile('agent/generated/preparation-report.json', JSON.stringify(report, null, 2) + '\n');
   return report;
 }

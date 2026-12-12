@@ -54,6 +54,10 @@ export default {
     notice: { type: String, value: '' },
     hasCitation: { type: Boolean, value: false },
     citationLabel: { type: String, value: '' },
+    canAdjustViewport: { type: Boolean, value: false },
+    viewportEditing: { type: Boolean, value: false },
+    menuStart: { type: Number, value: 0 },
+    menuEnd: { type: Number, value: 8 },
     canExit: { type: Boolean, value: false },
     bookSearchVisible: { type: Boolean, value: false },
     searchFocused: { type: Boolean, value: false },
@@ -67,6 +71,7 @@ export default {
     chooseDate() { this.triggerEvent('choosedate'); },
     chooseLanguage() { this.triggerEvent('chooselanguage'); },
     chooseVoice() { this.triggerEvent('choosevoice'); },
+    chooseViewport() { this.triggerEvent('chooseviewport'); },
     returnDaily() { this.triggerEvent('returndaily'); },
     searchBooks() { this.triggerEvent('searchbooks'); },
     exitAgent() { this.triggerEvent('exitagent'); },
@@ -75,7 +80,7 @@ export default {
 </script>
 
 <template>
-  <view class="card" bindtap="activateReader">
+  <view class="card {{viewportEditing ? 'viewport-editing' : ''}}" bindtap="activateReader">
     <view class="header {{module === 'bible' ? 'bible-header' : ''}}">
       <text class="date">{{dateLabel}}</text>
       <text class="section">{{sectionLabel}}</text>
@@ -151,13 +156,19 @@ export default {
       <text class="message">{{notice}}</text>
       <text class="mode-line">单击重新搜书 · 双击返回目录</text>
     </view>
+    <view class="mode-body" ink:if="{{mode === 'viewport-height' || mode === 'viewport-position'}}">
+      <text class="mode-line">{{line1}}</text>
+      <text class="mode-line">{{line2}}</text>
+      <text class="mode-line">{{line3}}</text>
+    </view>
     <view class="bible-menu" ink:if="{{mode === 'bible-menu'}}">
-      <view class="language-choice {{choiceIndex === 0 ? 'focused' : ''}}" catchtap="chooseLanguage">
+      <view ink:if="{{menuStart <= 0 && 0 < menuEnd}}" class="language-choice {{choiceIndex === 0 ? 'focused' : ''}}" catchtap="chooseLanguage">
         <text class="choice-label">语言</text>
         <text class="choice-language">{{languageLabel}}{{languagePersistence === 'session' ? '（本次）' : ''}} → 切换</text>
       </view>
-      <view class="language-choice {{choiceIndex === 1 ? 'focused' : ''}}" catchtap="returnDaily"><text class="choice-label">返回每日经文</text></view>
-      <view ink:if="{{canExit}}" class="exit-choice {{choiceIndex === 2 ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
+      <view ink:if="{{menuStart <= 1 && 1 < menuEnd}}" class="language-choice {{choiceIndex === 1 ? 'focused' : ''}}" catchtap="returnDaily"><text class="choice-label">返回每日经文</text></view>
+      <view ink:if="{{canAdjustViewport && menuStart <= 2 && 2 < menuEnd}}" class="viewport-choice {{choiceIndex === 2 ? 'focused' : ''}}" catchtap="chooseViewport"><text class="choice-label">视窗设置</text></view>
+      <view ink:if="{{canExit && menuStart <= (canAdjustViewport ? 3 : 2) && (canAdjustViewport ? 3 : 2) < menuEnd}}" class="exit-choice {{choiceIndex === (canAdjustViewport ? 3 : 2) ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
     </view>
     <view class="mode-body" ink:if="{{mode === 'bible-loading'}}">
       <text class="mode-line">正在读取圣经…</text>
@@ -168,20 +179,21 @@ export default {
       <text class="mode-line">单击重试 · 滑动或双击返回</text>
     </view>
     <view class="date-menu" ink:if="{{mode === 'date-menu'}}">
-      <view ink:if="{{hasCitation}}" class="citation-choice {{choiceIndex === 0 ? 'focused' : ''}}" catchtap="chooseCitation">
+      <view ink:if="{{hasCitation && menuStart <= 0 && 0 < menuEnd}}" class="citation-choice {{choiceIndex === 0 ? 'focused' : ''}}" catchtap="chooseCitation">
         <text class="choice-label">跳转原文</text>
         <text class="choice-citation">{{citationLabel}}</text>
       </view>
-      <view class="date-choice {{choiceIndex === (hasCitation ? 1 : 0) ? 'focused' : ''}}" catchtap="chooseDate">
+      <view ink:if="{{menuStart <= (hasCitation ? 1 : 0) && (hasCitation ? 1 : 0) < menuEnd}}" class="date-choice {{choiceIndex === (hasCitation ? 1 : 0) ? 'focused' : ''}}" catchtap="chooseDate">
         <text class="choice-label">日期</text>
         <text class="choice-date">{{candidateDate}}</text>
       </view>
-      <view class="language-choice {{choiceIndex === (hasCitation ? 2 : 1) ? 'focused' : ''}}" catchtap="chooseLanguage">
+      <view ink:if="{{menuStart <= (hasCitation ? 2 : 1) && (hasCitation ? 2 : 1) < menuEnd}}" class="language-choice {{choiceIndex === (hasCitation ? 2 : 1) ? 'focused' : ''}}" catchtap="chooseLanguage">
         <text class="choice-label">语言</text>
         <text class="choice-language">{{languageLabel}}{{languagePersistence === 'session' ? '（本次）' : ''}}</text>
       </view>
-      <button class="voice-choice {{choiceIndex === (hasCitation ? 3 : 2) ? 'focused' : ''}}" catchtap="chooseVoice">语音指定日期</button>
-      <view ink:if="{{canExit}}" class="exit-choice {{choiceIndex === (hasCitation ? 4 : 3) ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
+      <button ink:if="{{menuStart <= (hasCitation ? 3 : 2) && (hasCitation ? 3 : 2) < menuEnd}}" class="voice-choice {{choiceIndex === (hasCitation ? 3 : 2) ? 'focused' : ''}}" catchtap="chooseVoice">语音指定日期</button>
+      <view ink:if="{{canAdjustViewport && menuStart <= (hasCitation ? 4 : 3) && (hasCitation ? 4 : 3) < menuEnd}}" class="viewport-choice {{choiceIndex === (hasCitation ? 4 : 3) ? 'focused' : ''}}" catchtap="chooseViewport"><text class="choice-label">视窗设置</text></view>
+      <view ink:if="{{canExit && menuStart <= ((hasCitation ? 3 : 2) + (canAdjustViewport ? 2 : 1)) && ((hasCitation ? 3 : 2) + (canAdjustViewport ? 2 : 1)) < menuEnd}}" class="exit-choice {{choiceIndex === ((hasCitation ? 3 : 2) + (canAdjustViewport ? 2 : 1)) ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
     </view>
     <view class="mode-body" ink:if="{{mode === 'date-adjust'}}">
       <text class="candidate">{{candidateDate}}</text>
@@ -237,6 +249,9 @@ export default {
   color: #40ff5e;
   background-color: #000000;
 }
+.card.viewport-editing {
+  border: 1px solid #40ff5e;
+}
 .header {
   width: 100%;
   height: 24px;
@@ -263,7 +278,7 @@ export default {
 }
 .book-search-label { font-size: 14px; line-height: 20px; white-space: nowrap; }
 .selected-line { color: #000000; background-color: #40ff5e; }
-.bible-menu { display: flex; flex-direction: column; gap: 12px; justify-content: center; flex: 1; width: 100%; }
+.bible-menu { display: flex; flex-direction: column; gap: 6px; justify-content: center; flex: 1; width: 100%; }
 .body, .lines, .mode-body {
   width: 100%;
   flex: 1;
@@ -319,24 +334,24 @@ export default {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 10px;
+  gap: 6px;
 }
-.citation-choice, .date-choice, .language-choice, .voice-choice, .exit-choice {
+.citation-choice, .date-choice, .language-choice, .voice-choice, .viewport-choice, .exit-choice {
   width: 100%;
-  height: 40px;
+  height: 34px;
   box-sizing: border-box;
   flex-shrink: 0;
   border: 1px solid #40ff5e;
   border-radius: 4px;
-  padding: 7px 10px;
+  padding: 5px 10px;
   color: #40ff5e;
   background-color: #000000;
-  font-size: 18px;
-  line-height: 24px;
+  font-size: 16px;
+  line-height: 22px;
 }
 .citation-choice, .date-choice, .language-choice { display: flex; flex-direction: row; justify-content: space-between; }
-.exit-choice { display: flex; flex-direction: row; justify-content: center; }
-.choice-label, .choice-citation, .choice-date, .choice-language { font-size: 18px; line-height: 24px; white-space: nowrap; }
+.viewport-choice, .exit-choice { display: flex; flex-direction: row; justify-content: center; }
+.choice-label, .choice-citation, .choice-date, .choice-language { font-size: 16px; line-height: 22px; white-space: nowrap; }
 .choice-citation { overflow: hidden; }
 .voice-choice { text-align: center; }
 .focused { color: #000000; background-color: #40ff5e; }

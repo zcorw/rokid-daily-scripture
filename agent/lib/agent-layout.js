@@ -1,13 +1,36 @@
 // Full immersive Agent geometry. The host-reported viewport is not a hardware promise.
 export const MAX_READER_LINES = 16;
-export function getAgentLayout(viewport = typeof window !== 'undefined' ? window : undefined) {
+
+export function getHostViewport(viewport = typeof window !== 'undefined' ? window : undefined) {
   let width = 480, height = 352;
   try {
-    if (Number.isFinite(viewport?.innerWidth) && viewport.innerWidth > 0) width = viewport.innerWidth;
-    if (Number.isFinite(viewport?.innerHeight) && viewport.innerHeight > 0) height = viewport.innerHeight;
+    if (Number.isFinite(viewport?.innerWidth) && viewport.innerWidth > 0) width = Math.floor(viewport.innerWidth);
+    if (Number.isFinite(viewport?.innerHeight) && viewport.innerHeight > 0) height = Math.floor(viewport.innerHeight);
   } catch { /* Hosts without window dimensions retain the immersive preview baseline. */ }
-  return { columns: Math.max(1, Math.min(60, Math.floor((width - 40) / 20))),
-    lines: Math.max(1, Math.min(MAX_READER_LINES, Math.floor((height - 64) / 28))) };
+  return { width, height };
+}
+
+export function layoutForViewport(width, height) {
+  return {
+    columns: Math.max(1, Math.min(60, Math.floor((width - 40) / 20))),
+    lines: Math.max(1, Math.min(MAX_READER_LINES, Math.floor((height - 64) / 28))),
+  };
+}
+
+export function getAgentLayout(viewport = typeof window !== 'undefined' ? window : undefined) {
+  const { width, height } = getHostViewport(viewport);
+  return layoutForViewport(width, height);
+}
+
+/** Sliding window [start, end) keeping choiceIndex visible inside any custom viewport height. */
+export function menuWindow(total, choiceIndex, effectiveHeight = 352) {
+  const safeTotal = Math.max(0, Math.floor(total || 0));
+  const bodyHeight = Math.max(34, (Number.isFinite(effectiveHeight) ? effectiveHeight : 352) - 64);
+  const capacity = Math.max(1, Math.floor((bodyHeight + 6) / 40));
+  if (safeTotal <= capacity) return { menuStart: 0, menuEnd: safeTotal };
+  const clamped = Math.max(0, Math.min(safeTotal - 1, choiceIndex || 0));
+  const start = Math.max(0, Math.min(safeTotal - capacity, clamped - capacity + 1));
+  return { menuStart: start, menuEnd: start + capacity };
 }
 export function lineFields(lines) {
   const fields = {};

@@ -219,7 +219,7 @@ test('menu order is date/language/voice and Enter on language transactionally sw
   assert.equal(h.last().selectedSection, 'commentary');
   assert.equal(h.last().languageLabel, '中文');
   assert.match(h.last().sectionLabel, /^解说 .* · 中文$/);
-  assert.equal(h.last().marker, 'RDS-AGENT-20261211-J');
+  assert.equal(h.last().marker, 'RDS-AGENT-20261212-K');
   assert.equal(h.timers.size, 0);
   assert.equal(h.voices.length, 0, 'language selection must never activate microphone');
   assert.deepEqual(calls, [['2026-12-08', 'ja'], ['2026-12-08', 'zh-CN']]);

@@ -24,14 +24,15 @@ import records from '../../generated/scriptures.js';
 import { createDataSource } from '../../lib/data-source.js';
 import { createLibraryExperience } from '../../lib/library-experience.js';
 import { createBibleDataSource } from '../../lib/bible-data-source.js';
-import { getAgentLayout, highlightLineFields, lineFields } from '../../lib/agent-layout.js';
+import { getHostViewport, highlightLineFields, lineFields } from '../../lib/agent-layout.js';
 
 export default {
   data: {
     mode: 'reading', dateLabel: '', sectionLabel: '',
     ...lineFields([]), ...highlightLineFields(), rowCount: 10, statusLabel: '正在读取…',
     choiceIndex: 0, listRow: -1, module: 'daily',
-    hasCitation: false, citationLabel: '', canExit: true,
+    hasCitation: false, citationLabel: '', canAdjustViewport: true, viewportEditing: false,
+    viewportHeight: 352, viewportTop: 0, menuStart: 0, menuEnd: 8, canExit: true,
     bookSearchVisible: false, searchFocused: false, searchText: '',
     candidateDate: '', languageLabel: '', selectedLanguage: '', languagePersistence: 'session', voiceText: '', notice: ''
   },
@@ -63,10 +64,10 @@ export default {
     return false;
   },
   onLoad(query) {
-    const layout = getAgentLayout();
-    this.layoutKey = layout.columns + ':' + layout.lines;
+    const hostViewport = getHostViewport();
+    this.hostKey = hostViewport.width + ':' + hostViewport.height;
     this.experience = createLibraryExperience({
-      layout,
+      hostViewport, enableViewport: true,
       ...createBibleDataSource({ config, bilingualPrefetch: true }),
       readRecord: createDataSource({ config, records, bilingualPrefetch: true }), config,
       onExit: () => this.exitAgent(),
@@ -77,10 +78,10 @@ export default {
   },
   refreshLayout() {
     if (!this.experience) return;
-    const layout = getAgentLayout(), key = layout.columns + ':' + layout.lines;
-    if (key !== this.layoutKey) { this.layoutKey = key; this.experience.setLayout(layout); }
+    const hostViewport = getHostViewport(), key = hostViewport.width + ':' + hostViewport.height;
+    if (key !== this.hostKey) { this.hostKey = key; this.experience.setHostViewport(hostViewport); }
   },
-  onReady() { this.refreshLayout(); console.log('[RDS] RDS-AGENT-20261211-J'); },
+  onReady() { this.refreshLayout(); console.log('[RDS] RDS-AGENT-20261212-K'); },
   onShow() { this.refreshLayout(); this.startHeadGesture(); if (this.experience) this.experience.show(); },
   onTargetChanged() { this.refreshLayout(); },
   onStatusBarChange() { this.refreshLayout(); },
@@ -116,6 +117,7 @@ export default {
   onChooseDate() { if (this.experience) this.experience.chooseDate(); },
   onChooseLanguage() { if (this.experience) this.experience.chooseLanguage(); },
   onChooseVoice() { if (this.experience) this.experience.chooseVoice(); },
+  onChooseViewport() { if (this.experience) this.experience.chooseViewport(); },
   onReturnDaily() { if (this.experience) this.experience.returnDaily(); },
   onBookSearch() { if (this.experience) this.experience.startBookSearch(); },
   onExitAgent() { if (this.experience) this.experience.chooseExit(); }
@@ -124,7 +126,7 @@ export default {
 
 <page>
   <view class="reader-page">
-    <view class="card-host">
+    <view class="card-host" style="margin-top: {{viewportTop}}px; height: {{viewportHeight}}px;">
       <scripture-card rowCount="{{rowCount}}" mode="{{mode}}" module="{{module}}" listRow="{{listRow}}" dateLabel="{{dateLabel}}" sectionLabel="{{sectionLabel}}" languagePersistence="{{languagePersistence}}"
         line1="{{line1}}" line2="{{line2}}" line3="{{line3}}" line4="{{line4}}" statusLabel="{{statusLabel}}"
         line5="{{line5}}" line6="{{line6}}" line7="{{line7}}" line8="{{line8}}" line9="{{line9}}" line10="{{line10}}" line11="{{line11}}" line12="{{line12}}" line13="{{line13}}" line14="{{line14}}" line15="{{line15}}" line16="{{line16}}"
@@ -144,9 +146,9 @@ export default {
         line14Pre="{{line14Pre}}" line14Hl="{{line14Hl}}" line14Post="{{line14Post}}"
         line15Pre="{{line15Pre}}" line15Hl="{{line15Hl}}" line15Post="{{line15Post}}"
         line16Pre="{{line16Pre}}" line16Hl="{{line16Hl}}" line16Post="{{line16Post}}"
-        choiceIndex="{{choiceIndex}}" hasCitation="{{hasCitation}}" citationLabel="{{citationLabel}}" canExit="{{canExit}}" candidateDate="{{candidateDate}}" languageLabel="{{languageLabel}}" voiceText="{{voiceText}}" notice="{{notice}}"
+        choiceIndex="{{choiceIndex}}" hasCitation="{{hasCitation}}" citationLabel="{{citationLabel}}" canAdjustViewport="{{canAdjustViewport}}" viewportEditing="{{viewportEditing}}" menuStart="{{menuStart}}" menuEnd="{{menuEnd}}" canExit="{{canExit}}" candidateDate="{{candidateDate}}" languageLabel="{{languageLabel}}" voiceText="{{voiceText}}" notice="{{notice}}"
         bookSearchVisible="{{bookSearchVisible}}" searchFocused="{{searchFocused}}" searchText="{{searchText}}"
-        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchoosedate="onChooseDate" bindchooselanguage="onChooseLanguage" bindchoosevoice="onChooseVoice" bindreturndaily="onReturnDaily" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
+        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchoosedate="onChooseDate" bindchooselanguage="onChooseLanguage" bindchoosevoice="onChooseVoice" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
     </view>
   </view>
 </page>
