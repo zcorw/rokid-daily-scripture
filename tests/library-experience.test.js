@@ -121,12 +121,12 @@ test('back cancels a pending chapter, hides and destroys never emit stale result
   h.experience.show(); assert.equal(h.last().screen, 'books'); h.experience.destroy();
   const end = h.states.length; h.experience.show(); await h.experience.showBooks(); assert.equal(h.states.length, end);
 });
-test('back from voice stops microphone and daily callbacks cannot replace the book catalog', async () => {
+test('back from book search stops microphone and late callbacks cannot replace the book catalog', async () => {
   let callbacks, cancelled = 0;
   const h = harness({ createVoiceInput: (value) => { callbacks = value; return { start() {}, cancel() { cancelled++; } }; } });
-  await h.experience.start(); h.experience.activate(); h.experience.chooseVoice();
-  assert.equal(h.last().mode, 'voice-listening'); await h.books(); assert(cancelled > 0);
-  callbacks.onFinal('明天'); assert.equal(h.last().screen, 'books'); assert.equal(h.timers.size, 0);
+  await h.experience.start(); await h.books(); h.experience.startBookSearch();
+  assert.equal(h.last().mode, 'book-search-listening'); await h.books(); assert(cancelled > 0);
+  callbacks.onFinal('约翰福音'); assert.equal(h.last().screen, 'books'); assert.equal(h.timers.size, 0);
 });
 test('catalog errors do not block daily; retry is explicit and current module survives hide/show', async () => {
   let fail = true;
@@ -199,4 +199,118 @@ test('Bible reflow preserves the current source offset and clears slots outside 
   assert.equal(h.last().rowCount, 8); for (let i = 9; i <= 16; i++) assert.equal(h.last()[`line${i}`], '');
   h.experience.setLayout({ columns: 22, lines: 10 });
   assert.equal(h.last().pageIndex, 1, 'round-trip layout keeps the original position');
+});
+
+function storedHistory(entries) {
+  const data = new Map([[READING_HISTORY_KEY, JSON.stringify(entries)]]);
+  return { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) };
+}
+
+test('recent reading skips lists, uses the most recent timestamp and returns to the exact daily page', async () => {
+  const recent = { book_id: 2, chapter: 1, pageIndex: 3, lang: 'ja', columns: 22, lines: 10, updatedAt: 500 };
+  const store = storedHistory([
+    { ...recent, book_id: 19, chapter: 150, updatedAt: 100 },
+    { ...recent, pageIndex: 0, updatedAt: 200 },
+    { ...recent, book_id: 67, updatedAt: 900 },
+    recent,
+  ]);
+  const h = harness({ preferenceStore: store, layout: { columns: 22, lines: 10 } });
+  await h.experience.start({ date: '2026-01-01' });
+  await h.key('ArrowDown');
+  const daily = h.last();
+  h.experience.activate();
+  assert.equal(h.last().hasRecent, true);
+  await h.experience.chooseRecent();
+  assert.equal(h.last().screen, 'chapter');
+  assert.equal(h.last().pageIndex, 3);
+  assert.deepEqual(h.last().highlightedVerses, []);
+  assert.deepEqual(h.calls.at(-1), ['chapter', 2, 1, 'ja']);
+  assert(!h.states.some((state) => ['books', 'chapters', 'history'].includes(state.screen)));
+  assert(h.experience.handleBack());
+  assert.equal(h.last().module, 'daily');
+  assert.equal(h.last().selectedDate, daily.selectedDate);
+  assert.equal(h.last().pageIndex, daily.pageIndex);
+  assert.deepEqual(h.last().bodyLines, daily.bodyLines);
+  const saved = store.getItem(READING_HISTORY_KEY);
+  h.experience.setLayout({ columns: 22, lines: 5 });
+  assert.equal(store.getItem(READING_HISTORY_KEY), saved);
+  h.experience.activate();
+  await h.experience.chooseRecent();
+  assert(h.last().pageIndex >= 5);
+});
+
+test('empty history stays in the compact menu without loading the catalog or starting voice', async () => {
+  let voices = 0;
+  const h = harness({ hostViewport: { width: 480, height: 148 }, enableViewport: true,
+    onExit() {}, createVoiceInput() { voices++; } });
+  await h.experience.start();
+  await h.key('Enter');
+  assert.equal(h.last().hasRecent, false);
+  await h.key('Enter');
+  h.experience.chooseRecent();
+  assert.equal(h.last().mode, 'daily-menu');
+  assert.equal(h.calls.length, 1);
+  assert.equal(voices, 0);
+  assert.equal(h.last().menuTotal, 4);
+  for (const index of [1, 2, 3, 0]) {
+    await h.key('ArrowDown');
+    assert.equal(h.last().choiceIndex, index);
+    assert(h.last().menuStart <= index && index < h.last().menuEnd);
+  }
+  h.expire();
+  assert.equal(h.last().mode, 'reading');
+  await h.key('ArrowDown');
+  assert.equal(h.last().pageIndex, 1);
+});
+
+test('recent reading resumes session-only progress by keyboard and follows the current language', async () => {
+  const h = harness();
+  await h.experience.start();
+  await h.open();
+  await h.key('ArrowDown');
+  await h.key('ArrowDown');
+  await h.experience.returnDaily();
+  await h.key('Enter');
+  await h.key('Enter');
+  assert.equal(h.last().pageIndex, 2);
+  assert.equal(h.last().screen, 'chapter');
+  h.experience.handleBack();
+  h.experience.activate();
+  await h.experience.chooseLanguage();
+  h.experience.activate();
+  await h.experience.chooseRecent();
+  assert.equal(h.last().selectedLanguage, 'zh-CN');
+  assert.deepEqual(h.calls.at(-1), ['chapter', 1, 1, 'zh-CN']);
+});
+
+test('recent reading supports retry and ignores late results after back or hide', async () => {
+  for (const action of ['back', 'hide', 'retry']) {
+    const store = storedHistory([{ book_id: 4, chapter: 2, updatedAt: 100 }]);
+    const before = store.getItem(READING_HISTORY_KEY);
+    const pending = deferred();
+    let attempts = 0;
+    const h = harness({ preferenceStore: store, readChapter: () => ++attempts === 1 ? pending.promise : chapter(4, 2) });
+    await h.experience.start();
+    h.experience.activate();
+    const loading = h.experience.chooseRecent();
+    await tick();
+    assert.equal(h.last().mode, 'bible-loading');
+    if (action === 'retry') {
+      pending.reject(Error('网络错误'));
+      await loading;
+      assert.equal(h.last().mode, 'bible-error');
+      assert.equal(store.getItem(READING_HISTORY_KEY), before);
+      await h.experience.activate();
+      assert.equal(h.last().screen, 'chapter');
+      assert.equal(h.last().bookId, 4);
+    } else {
+      if (action === 'back') h.experience.handleBack();
+      else { h.experience.hide(); h.experience.show(); }
+      pending.resolve(chapter(4, 2));
+      await loading;
+      assert.equal(h.last().module, 'daily');
+      assert.equal(h.last().mode, 'reading');
+      assert.equal(store.getItem(READING_HISTORY_KEY), before);
+    }
+  }
 });

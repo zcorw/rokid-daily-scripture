@@ -86,9 +86,9 @@ test('interactive viewport height -> position flow updates layout, persists sett
   assert.equal(last().viewportTop, 0);
   assert.equal(last().rowCount, 16);
 
-  // Open daily menu -> select 视窗设置 (index 3 without citation)
+  // Open daily menu -> select 视窗设置 (index 2 without citation)
   exp.activate();
-  assert.equal(last().mode, 'date-menu');
+  assert.equal(last().mode, 'daily-menu');
   exp.chooseViewport();
   assert.equal(last().mode, 'viewport-height');
   assert.equal(last().viewportEditing, true);

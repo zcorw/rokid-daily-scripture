@@ -29,7 +29,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
   const catalogs = {};
   let reflowOffset = null;
   let searchActive = false, headerFocus = '', searchText = '', searchVoice = null, searchVoiceToken = 0;
-  let highlightedVerses = new Set(), cameFromCitation = false;
+  let highlightedVerses = new Set(), cameFromDaily = false;
   const history = createReadingHistory({ preferenceStore, now: dailyOptions.now });
   let store = preferenceStore;
   if (store === undefined) {
@@ -44,16 +44,17 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
     }
   }
   const hasExit = typeof onExit === 'function';
-  const daily = createReadingExperience({ ...dailyOptions, config, preferenceStore, layout: currentLayout, createVoiceInput,
+  const daily = createReadingExperience({ ...dailyOptions, config, preferenceStore, layout: currentLayout,
     setTimeoutFn, clearTimeoutFn, selectionTimeoutMs,
-    onOpenCitation(citation) { return openCitation(citation); },
+    onOpenCitation: openCitation,
+    getRecent: () => history.latest(),
+    onOpenRecent(entry) { return openFromDaily(entry, { resumeHistory: entry, highlightVerses: [] }); },
     onOpenViewport: hasViewport ? () => openViewportSettings('daily') : undefined,
     onExit: hasExit ? () => requestExit() : undefined,
     onChange(state) {
       dailyState = state;
       if (module === 'daily' && !viewportMode && visible && !disposed) {
-        const totalMenu = 3 + (state.hasCitation ? 1 : 0) + (hasViewport ? 1 : 0) + (hasExit ? 1 : 0);
-        const bounds = menuWindow(totalMenu, state.choiceIndex || 0, effectiveBox.height);
+        const bounds = menuWindow(state.menuTotal, state.choiceIndex || 0, effectiveBox.height);
         onChange({ ...state, module: 'daily', bookSearchVisible: false, historyVisible: false,
           searchFocused: false, historyFocused: false, searchText: '', canAdjustViewport: hasViewport, canExit: hasExit,
           viewportHeight: effectiveBox.height, viewportTop: effectiveBox.top, viewportEditing: false,
@@ -147,7 +148,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
         pages = nextPages;
       }
       currentLayout = next;
-      if (chapter && screen === 'chapter') recordCurrentChapter();
+      if (module === 'bible' && chapter && screen === 'chapter') recordCurrentChapter();
       daily.setLayout(next);
     }
     if (shouldEmit && !viewportMode) {
@@ -305,7 +306,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       daily.hide();
     }
     cancelBookVoice(); searchActive = false; headerFocus = ''; searchText = '';
-    cameFromCitation = false; highlightedVerses = new Set();
+    cameFromDaily = false; highlightedVerses = new Set();
     module = 'bible'; screen = 'books'; clearTimer(); notice = ''; retry = null;
     const token = ++generation;
     mode = 'bible-loading'; emit();
@@ -337,13 +338,13 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
     chapterChoice = chapter?.book_id === selected.book_id ? chapter.chapter : 1;
     emit();
   }
-  async function openChapter(number, { language = lang, fromEnd = false, verse, bookIdOverride, highlightVerses, fromCitation, resumeHistory } = {}) {
+  async function openChapter(number, { language = lang, fromEnd = false, verse, bookIdOverride, highlightVerses, fromDaily, resumeHistory } = {}) {
     if (disposed || !visible || module !== 'bible') return;
     const bookId = bookIdOverride ?? currentBook()?.book_id;
     const returnMode = screen === 'chapter' && chapter ? 'reading' : 'library-list';
     const token = ++generation;
     clearTimer(); mode = 'bible-loading'; notice = ''; retry = null; emit();
-    const again = () => openChapter(number, { language, fromEnd, verse, bookIdOverride, highlightVerses, fromCitation, resumeHistory });
+    const again = () => openChapter(number, { language, fromEnd, verse, bookIdOverride, highlightVerses, fromDaily, resumeHistory });
     try {
       // Resolve metadata and content before committing either language or position.
       const nextBooks = (language === booksLang && books.length && !searchActive) ? books : (await catalog(language)).slice();
@@ -376,27 +377,29 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       reflowOffset = null;
       if (highlightVerses !== undefined) highlightedVerses = new Set(highlightVerses);
       else if (chapter?.book_id !== bookId || chapter?.chapter !== number) highlightedVerses = new Set();
-      if (fromCitation !== undefined) cameFromCitation = fromCitation;
+      if (fromDaily !== undefined) cameFromDaily = fromDaily;
       screen = 'chapter'; mode = 'reading'; rememberLanguage(); recordCurrentChapter();
       if (missingVerse) notice = '该语言无对应节，已回章首';
       emit();
     } catch (error) { if (active(token)) failed(error, again, returnMode); }
   }
   function openCitation(citation) {
-    if (disposed || !visible || !citation || !Number.isSafeInteger(citation.book_id) || !Number.isSafeInteger(citation.chapter)) return;
+    if (!citation || !Number.isSafeInteger(citation.book_id) || !Number.isSafeInteger(citation.chapter)) return;
+    const verses = Array.isArray(citation.verses) ? citation.verses : [];
+    const verse = verses.length ? verses[0] : (Number.isSafeInteger(citation.primaryVerse) ? citation.primaryVerse : undefined);
+    return openFromDaily(citation, { verse, highlightVerses: verses });
+  }
+  function openFromDaily(target, options) {
+    if (disposed || !visible) return;
     if (module === 'daily') {
       lang = dailyState.selectedLanguage || lang;
       daily.hide();
     }
     cancelBookVoice(); searchActive = false; headerFocus = ''; searchText = '';
-    cameFromCitation = true;
+    cameFromDaily = true;
     module = 'bible'; screen = 'chapter'; chapter = null; chapterDisplay = null; pages = []; pageIndex = 0;
-    const verses = Array.isArray(citation.verses) ? citation.verses : [];
-    const primary = verses.length ? verses[0] : (Number.isSafeInteger(citation.primaryVerse) ? citation.primaryVerse : undefined);
-    return openChapter(citation.chapter, {
-      language: lang, bookIdOverride: citation.book_id, verse: primary,
-      highlightVerses: verses, fromCitation: true,
-    });
+    highlightedVerses = new Set();
+    return openChapter(target.chapter, { ...options, bookIdOverride: target.book_id, fromDaily: true });
   }
   function switchBibleLanguage() {
     let verse;
@@ -411,7 +414,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
   }
   function returnDaily() {
     if (disposed || !visible) return;
-    generation++; clearTimer(); cancelBookVoice(); searchActive = false; cameFromCitation = false; highlightedVerses = new Set();
+    generation++; clearTimer(); cancelBookVoice(); searchActive = false; cameFromDaily = false; highlightedVerses = new Set();
     module = 'daily'; notice = ''; retry = null;
     daily.show();
     if (dailyState.selectedLanguage !== lang) return daily.switchLanguage(lang);
@@ -449,9 +452,9 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
     if (screen === 'history') {
       const entry = history.list()[historyIndex];
       if (!entry) return;
-      return openChapter(entry.chapter, { bookIdOverride: entry.book_id, highlightVerses: [], fromCitation: false, resumeHistory: entry });
+      return openChapter(entry.chapter, { bookIdOverride: entry.book_id, highlightVerses: [], fromDaily: false, resumeHistory: entry });
     }
-    if (screen === 'chapters') return openChapter(chapterChoice, { highlightVerses: [], fromCitation: false });
+    if (screen === 'chapters') return openChapter(chapterChoice, { highlightVerses: [], fromDaily: false });
     openMenu();
   }
   function navigate(delta) {
@@ -472,8 +475,8 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
     if (mode.startsWith('book-search-')) return;
     if (mode === 'bible-loading') return;
     if (mode === 'bible-error') {
+      if (cameFromDaily && !chapter) return returnDaily();
       if (errorReturn === 'library-list' && (!books.length || booksLang !== lang)) return;
-      if (cameFromCitation && !chapter) return returnDaily();
       mode = errorReturn; notice = ''; retry = null; emit(); return;
     }
     if (mode === 'bible-menu') {
@@ -513,7 +516,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
   return {
     start(query) {
       if (disposed) return;
-      generation++; clearTimer(); cancelBookVoice(); searchActive = false; cameFromCitation = false; highlightedVerses = new Set();
+      generation++; clearTimer(); cancelBookVoice(); searchActive = false; cameFromDaily = false; highlightedVerses = new Set();
       viewportMode = null; viewportSaved = null;
       effectiveBox = hasViewport ? viewportSettings.resolve(host.height) : resolveViewportBox(host.height, { height: null, top: 0 });
       module = 'daily'; visible = true;
@@ -521,8 +524,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
     },
     activate,
     chooseCitation() { if (!viewportMode && module === 'daily') return daily.chooseCitation(); },
-    chooseDate() { if (!viewportMode && module === 'daily') return daily.chooseDate(); },
-    chooseVoice() { if (!viewportMode && module === 'daily') return daily.chooseVoice(); },
+    chooseRecent() { if (!viewportMode && module === 'daily') return daily.chooseRecent(); },
     chooseLanguage() {
       if (viewportMode) return;
       if (module === 'daily') return daily.chooseLanguage();
@@ -559,7 +561,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       if (viewportMode === 'viewport-position') { viewportMode = 'viewport-height'; emitViewport(); return true; }
       if (viewportMode === 'viewport-height') { closeViewportSettings(false); return true; }
       if (module === 'bible' && screen === 'books' && !searchActive) return false; // Root returns to the host.
-      if (module === 'bible' && cameFromCitation) { returnDaily(); return true; }
+      if (module === 'bible' && cameFromDaily) { returnDaily(); return true; }
       showBooks(); return true;
     },
     handleKey(code) {
@@ -591,7 +593,7 @@ export function createLibraryExperience({ readBooks, readChapter, onChange, conf
       if (mode === 'bible-menu') mode = 'reading';
       // A hidden in-flight request must not leave a permanent loading screen.
       if (mode === 'bible-loading') {
-        if (cameFromCitation && !chapter) { module = 'daily'; cameFromCitation = false; highlightedVerses = new Set(); }
+        if (cameFromDaily && !chapter) { module = 'daily'; cameFromDaily = false; highlightedVerses = new Set(); }
         else mode = screen === 'chapter' && chapter ? 'reading' : 'library-list';
       }
     },

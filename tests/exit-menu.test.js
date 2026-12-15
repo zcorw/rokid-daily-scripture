@@ -45,25 +45,25 @@ function harness() {
 test('daily menu places Exit Agent at bottom with and without citation and activates onExit', async () => {
   const h = harness();
   await h.experience.start();
-  // Page 0: no citation -> 4 items (0:date, 1:lang, 2:voice, 3:exit)
+  // Page 0: no citation -> 3 items (0:recent, 1:lang, 2:exit)
   assert.equal(h.last().hasCitation, false);
   assert.equal(h.last().canExit, true);
   h.experience.activate();
-  assert.equal(h.last().mode, 'date-menu');
+  assert.equal(h.last().mode, 'daily-menu');
   h.experience.handleKey('ArrowUp');
-  assert.equal(h.last().choiceIndex, 3);
+  assert.equal(h.last().choiceIndex, 2);
   h.experience.activate();
   assert.equal(h.getExits(), 1);
   assert.equal(h.last().mode, 'reading');
 
-  // Page 2: has citation -> 5 items (0:jump, 1:date, 2:lang, 3:voice, 4:exit)
+  // Page 2: has citation -> 4 items (0:jump, 1:recent, 2:lang, 3:exit)
   h.experience.handleKey('ArrowDown');
   h.experience.handleKey('ArrowDown');
   assert.equal(h.last().hasCitation, true);
   h.experience.activate();
-  assert.equal(h.last().mode, 'date-menu');
+  assert.equal(h.last().mode, 'daily-menu');
   h.experience.handleKey('ArrowUp');
-  assert.equal(h.last().choiceIndex, 4);
+  assert.equal(h.last().choiceIndex, 3);
   h.experience.activate();
   assert.equal(h.getExits(), 2);
 
