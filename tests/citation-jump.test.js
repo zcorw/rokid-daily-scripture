@@ -125,7 +125,7 @@ test('daily menu puts 跳转原文 first, jumps to the cited verse page with hig
 
   // Single tap opens menu with 跳转原文 at choiceIndex 0
   h.experience.activate();
-  assert.equal(h.last().mode, 'date-menu');
+  assert.equal(h.last().mode, 'daily-menu');
   assert.equal(h.last().hasCitation, true);
   assert.equal(h.last().choiceIndex, 0);
   // Head gesture while menu is open does nothing
@@ -175,5 +175,27 @@ test('citation jump failure preserves daily state and Back returns cleanly to da
   await tick();
   assert.equal(h.last().module, 'daily');
   assert.equal(h.last().citationLabel, '诗15:1');
+  h.experience.destroy();
+});
+
+test('recent reading follows the citation row and reopens the saved page without a stale highlight', async () => {
+  const h = harness();
+  await h.experience.start();
+  h.experience.handleKey('ArrowDown');
+  h.experience.activate();
+  await h.experience.activate();
+  const page = h.last().pageIndex;
+  assert(page > 0);
+  h.experience.handleBack();
+  h.experience.activate();
+  assert.equal(h.last().hasCitation, true);
+  assert.equal(h.last().choiceIndex, 0);
+  h.experience.handleKey('ArrowDown');
+  await h.experience.activate();
+  assert.equal(h.last().bookId, 43);
+  assert.equal(h.last().pageIndex, page);
+  assert.equal(highlightedText(h.last()), '');
+  h.experience.handleBack();
+  assert.equal(h.last().citationLabel, '约3:16');
   h.experience.destroy();
 });

@@ -10,7 +10,8 @@ Publication text is converted locally from user-supplied sources and hosted on C
 
 ## Features
 
-- **Daily Scripture & Commentary**: Opens today's entry by default (configurable fixed timezone, default JST / `UTC+09:00`), supporting manual date adjustment, Chinese voice date input (`SpeechRecognition`), and `zh-CN` / `ja` switching.
+- **Daily Scripture & Commentary**: Opens today's entry by default (configurable fixed timezone, default JST / `UTC+09:00`), with Chinese and Japanese language switching. You can pass an optional date at launch. The daily menu has no date controls.
+- **Recent Reading (最近阅读)** lets you resume the most recently viewed Bible chapter directly from the daily menu. It restores your page or matches your position when the layout or language changes. With no history, **暂无记录** appears and selecting the row keeps the menu open. Back returns to the daily page.
 - **Inline Citation Highlight & Jump-to-Verse**: Automatically highlights the first Bible citation on each daily page; supports head gestures (`shake` / `nod`) to cycle citations on the page, a top-of-menu **跳转原文** action to jump directly to the cited chapter/verse with inline verse highlighting, and double-tap return back to the daily page.
 - **Full 66-Book Bible Library & Reading History**: Double-tap from daily reading to browse all 66 books in canonical order → chapters → full-chapter reading with inline verse numbers (`[1]`, `[2]`, …), same-book cross-chapter paging, and verse-aligned language switching. A dedicated **历史** entry in the book-list header tracks the last 10 `(book, chapter)` reads (merging duplicates) and automatically resumes at the last viewed page.
 - **Voice Fuzzy Book Search**: Explicit **语音搜书** trigger in the book-list header supporting Chinese/Japanese book names, common abbreviations, numbered volumes, and conservative fuzzy matching.

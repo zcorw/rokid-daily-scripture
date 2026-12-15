@@ -34,7 +34,7 @@ export default {
     hasCitation: false, citationLabel: '', canAdjustViewport: true, viewportEditing: false,
     viewportHeight: 352, viewportTop: 0, menuStart: 0, menuEnd: 8, canExit: true,
     bookSearchVisible: false, historyVisible: false, searchFocused: false, historyFocused: false, searchText: '',
-    candidateDate: '', languageLabel: '', selectedLanguage: '', languagePersistence: 'session', voiceText: '', notice: ''
+    hasRecent: false, languageLabel: '', selectedLanguage: '', languagePersistence: 'session', notice: ''
   },
   startHeadGesture() {
     if (typeof this.enableWorldAwareness === 'function') {
@@ -114,9 +114,8 @@ export default {
   },
   onReaderActivate() { if (this.experience) this.experience.activate(); },
   onChooseCitation() { if (this.experience) this.experience.chooseCitation(); },
-  onChooseDate() { if (this.experience) this.experience.chooseDate(); },
+  onChooseRecent() { if (this.experience) this.experience.chooseRecent(); },
   onChooseLanguage() { if (this.experience) this.experience.chooseLanguage(); },
-  onChooseVoice() { if (this.experience) this.experience.chooseVoice(); },
   onChooseViewport() { if (this.experience) this.experience.chooseViewport(); },
   onReturnDaily() { if (this.experience) this.experience.returnDaily(); },
   onOpenHistory() { if (this.experience) this.experience.openHistory(); },
@@ -147,9 +146,9 @@ export default {
         line14Pre="{{line14Pre}}" line14Hl="{{line14Hl}}" line14Post="{{line14Post}}"
         line15Pre="{{line15Pre}}" line15Hl="{{line15Hl}}" line15Post="{{line15Post}}"
         line16Pre="{{line16Pre}}" line16Hl="{{line16Hl}}" line16Post="{{line16Post}}"
-        choiceIndex="{{choiceIndex}}" hasCitation="{{hasCitation}}" citationLabel="{{citationLabel}}" canAdjustViewport="{{canAdjustViewport}}" viewportEditing="{{viewportEditing}}" menuStart="{{menuStart}}" menuEnd="{{menuEnd}}" canExit="{{canExit}}" candidateDate="{{candidateDate}}" languageLabel="{{languageLabel}}" voiceText="{{voiceText}}" notice="{{notice}}"
+        choiceIndex="{{choiceIndex}}" hasCitation="{{hasCitation}}" citationLabel="{{citationLabel}}" canAdjustViewport="{{canAdjustViewport}}" viewportEditing="{{viewportEditing}}" menuStart="{{menuStart}}" menuEnd="{{menuEnd}}" canExit="{{canExit}}" hasRecent="{{hasRecent}}" languageLabel="{{languageLabel}}" notice="{{notice}}"
         bookSearchVisible="{{bookSearchVisible}}" historyVisible="{{historyVisible}}" searchFocused="{{searchFocused}}" historyFocused="{{historyFocused}}" searchText="{{searchText}}"
-        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchoosedate="onChooseDate" bindchooselanguage="onChooseLanguage" bindchoosevoice="onChooseVoice" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindopenhistory="onOpenHistory" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
+        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchooserecent="onChooseRecent" bindchooselanguage="onChooseLanguage" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindopenhistory="onOpenHistory" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
     </view>
   </view>
 </page>

@@ -42,9 +42,10 @@ export function createReadingHistory({ preferenceStore, maxItems = MAX_HISTORY_I
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
             const seen = new Set();
-            for (const candidate of parsed) {
-              const clean = sanitizeEntry(candidate);
-              if (!clean) continue;
+            // Sort before deduplication so an older copy cannot mask a later read.
+            const entries = parsed.map(sanitizeEntry).filter(Boolean);
+            entries.sort((a, b) => b.updatedAt - a.updatedAt);
+            for (const clean of entries) {
               const key = `${clean.book_id}:${clean.chapter}`;
               if (seen.has(key)) continue;
               seen.add(key);
@@ -71,6 +72,7 @@ export function createReadingHistory({ preferenceStore, maxItems = MAX_HISTORY_I
 
   return {
     persistence() { return persistence; },
+    latest() { return items.length ? { ...items[0] } : null; },
     list() { return items.map((entry) => ({ ...entry })); },
     record(input) {
       const entry = sanitizeEntry({ ...input, updatedAt: Number.isSafeInteger(input?.updatedAt) ? input.updatedAt : now() });

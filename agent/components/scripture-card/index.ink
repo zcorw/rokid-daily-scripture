@@ -47,11 +47,10 @@ export default {
     module: { type: String, value: 'daily' },
     listRow: { type: Number, value: -1 },
     choiceIndex: { type: Number, value: 0 },
-    candidateDate: { type: String, value: '' },
     languageLabel: { type: String, value: '' },
     languagePersistence: { type: String, value: 'session' },
-    voiceText: { type: String, value: '' },
     notice: { type: String, value: '' },
+    hasRecent: { type: Boolean, value: false },
     hasCitation: { type: Boolean, value: false },
     citationLabel: { type: String, value: '' },
     canAdjustViewport: { type: Boolean, value: false },
@@ -67,12 +66,11 @@ export default {
   },
   methods: {
     activateReader() {
-      if (!['date-menu', 'date-loading', 'language-loading', 'bible-menu', 'bible-loading', 'book-search-loading'].includes(this.data.mode)) this.triggerEvent('readeractivate');
+      if (!['daily-menu', 'language-loading', 'bible-menu', 'bible-loading', 'book-search-loading'].includes(this.data.mode)) this.triggerEvent('readeractivate');
     },
     chooseCitation() { this.triggerEvent('choosecitation'); },
-    chooseDate() { this.triggerEvent('choosedate'); },
+    chooseRecent() { this.triggerEvent('chooserecent'); },
     chooseLanguage() { this.triggerEvent('chooselanguage'); },
-    chooseVoice() { this.triggerEvent('choosevoice'); },
     chooseViewport() { this.triggerEvent('chooseviewport'); },
     returnDaily() { this.triggerEvent('returndaily'); },
     openHistory() { this.triggerEvent('openhistory'); },
@@ -186,55 +184,23 @@ export default {
       <text class="message">{{notice}}</text>
       <text class="mode-line">单击重试 · 滑动或双击返回</text>
     </view>
-    <view class="date-menu" ink:if="{{mode === 'date-menu'}}">
+    <view class="daily-menu" ink:if="{{mode === 'daily-menu'}}">
       <view ink:if="{{hasCitation && menuStart <= 0 && 0 < menuEnd}}" class="citation-choice {{choiceIndex === 0 ? 'focused' : ''}}" catchtap="chooseCitation">
         <text class="choice-label">跳转原文</text>
         <text class="choice-citation">{{citationLabel}}</text>
       </view>
-      <view ink:if="{{menuStart <= (hasCitation ? 1 : 0) && (hasCitation ? 1 : 0) < menuEnd}}" class="date-choice {{choiceIndex === (hasCitation ? 1 : 0) ? 'focused' : ''}}" catchtap="chooseDate">
-        <text class="choice-label">日期</text>
-        <text class="choice-date">{{candidateDate}}</text>
+      <view ink:if="{{menuStart <= (hasCitation ? 1 : 0) && (hasCitation ? 1 : 0) < menuEnd}}" class="recent-choice {{choiceIndex === (hasCitation ? 1 : 0) ? 'focused' : ''}}" catchtap="chooseRecent">
+        <text class="choice-label">最近阅读</text>
+        <text class="choice-recent">{{hasRecent ? '' : '暂无记录'}}</text>
       </view>
       <view ink:if="{{menuStart <= (hasCitation ? 2 : 1) && (hasCitation ? 2 : 1) < menuEnd}}" class="language-choice {{choiceIndex === (hasCitation ? 2 : 1) ? 'focused' : ''}}" catchtap="chooseLanguage">
         <text class="choice-label">语言</text>
         <text class="choice-language">{{languageLabel}}{{languagePersistence === 'session' ? '（本次）' : ''}}</text>
       </view>
-      <button ink:if="{{menuStart <= (hasCitation ? 3 : 2) && (hasCitation ? 3 : 2) < menuEnd}}" class="voice-choice {{choiceIndex === (hasCitation ? 3 : 2) ? 'focused' : ''}}" catchtap="chooseVoice">语音指定日期</button>
-      <view ink:if="{{canAdjustViewport && menuStart <= (hasCitation ? 4 : 3) && (hasCitation ? 4 : 3) < menuEnd}}" class="viewport-choice {{choiceIndex === (hasCitation ? 4 : 3) ? 'focused' : ''}}" catchtap="chooseViewport"><text class="choice-label">视窗设置</text></view>
-      <view ink:if="{{canExit && menuStart <= ((hasCitation ? 3 : 2) + (canAdjustViewport ? 2 : 1)) && ((hasCitation ? 3 : 2) + (canAdjustViewport ? 2 : 1)) < menuEnd}}" class="exit-choice {{choiceIndex === ((hasCitation ? 3 : 2) + (canAdjustViewport ? 2 : 1)) ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
-    </view>
-    <view class="mode-body" ink:if="{{mode === 'date-adjust'}}">
-      <text class="candidate">{{candidateDate}}</text>
-      <text class="mode-line">上 / 下滑：调整日期</text>
-      <text class="mode-line">单击：确认日期</text>
-      <text class="mode-line">{{notice}}</text>
-    </view>
-    <view class="mode-body" ink:if="{{mode === 'voice-listening'}}">
-      <text class="mode-line">正在听日期…</text>
-      <text class="voice-text">{{voiceText}}</text>
-      <text class="mode-line">{{notice}}</text>
-    </view>
-    <view class="mode-body" ink:if="{{mode === 'voice-confirm'}}">
-      <text class="candidate">{{candidateDate}}</text>
-      <text class="voice-text">{{voiceText}}</text>
-      <text class="mode-line">{{notice || '单击：确认日期'}}</text>
-    </view>
-    <view class="mode-body" ink:if="{{mode === 'voice-error'}}">
-      <text class="mode-line">日期未确认 · 单击重试</text>
-      <text class="message">{{notice}}</text>
-      <text class="mode-line">{{voiceText}}</text>
-    </view>
-    <view class="mode-body" ink:if="{{mode === 'date-loading'}}">
-      <text class="candidate">{{candidateDate}}</text>
-      <text class="mode-line">正在读取…</text>
-      <text class="mode-line">{{notice}}</text>
-    </view>
-    <view class="mode-body" ink:if="{{mode === 'date-error'}}">
-      <text class="candidate">{{candidateDate}}</text>
-      <text class="message">{{notice}}</text>
+      <view ink:if="{{canAdjustViewport && menuStart <= (hasCitation ? 3 : 2) && (hasCitation ? 3 : 2) < menuEnd}}" class="viewport-choice {{choiceIndex === (hasCitation ? 3 : 2) ? 'focused' : ''}}" catchtap="chooseViewport"><text class="choice-label">视窗设置</text></view>
+      <view ink:if="{{canExit && menuStart <= ((hasCitation ? 3 : 2) + (canAdjustViewport ? 1 : 0)) && ((hasCitation ? 3 : 2) + (canAdjustViewport ? 1 : 0)) < menuEnd}}" class="exit-choice {{choiceIndex === ((hasCitation ? 3 : 2) + (canAdjustViewport ? 1 : 0)) ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
     </view>
     <view class="mode-body" ink:if="{{mode === 'language-loading'}}">
-      <text class="candidate">{{candidateDate}}</text>
       <text class="mode-line">正在切换语言…</text>
       <text class="mode-line">{{notice}}</text>
     </view>
@@ -338,7 +304,7 @@ export default {
   line-height: 24px;
   overflow: hidden;
 }
-.date-menu {
+.daily-menu {
   width: 100%;
   flex: 1;
   display: flex;
@@ -346,7 +312,7 @@ export default {
   justify-content: center;
   gap: 6px;
 }
-.citation-choice, .date-choice, .language-choice, .voice-choice, .viewport-choice, .exit-choice {
+.citation-choice, .recent-choice, .language-choice, .viewport-choice, .exit-choice {
   width: 100%;
   height: 34px;
   box-sizing: border-box;
@@ -359,10 +325,9 @@ export default {
   font-size: 16px;
   line-height: 22px;
 }
-.citation-choice, .date-choice, .language-choice { display: flex; flex-direction: row; justify-content: space-between; }
+.citation-choice, .recent-choice, .language-choice { display: flex; flex-direction: row; justify-content: space-between; }
 .viewport-choice, .exit-choice { display: flex; flex-direction: row; justify-content: center; }
-.choice-label, .choice-citation, .choice-date, .choice-language { font-size: 16px; line-height: 22px; white-space: nowrap; }
+.choice-label, .choice-citation, .choice-recent, .choice-language { font-size: 16px; line-height: 22px; white-space: nowrap; }
 .choice-citation { overflow: hidden; }
-.voice-choice { text-align: center; }
 .focused { color: #000000; background-color: #40ff5e; }
 </style>

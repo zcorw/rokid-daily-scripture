@@ -25,7 +25,7 @@ function pageHarness() {
   const config = { mode: 'bundled', utcOffsetMinutes: 540, timeZoneLabel: 'JST' };
   const records = { '2026-12-08': { date: '2026-12-08', text: '自作テスト資料。' } };
   const readRecord = async () => records['2026-12-08'];
-  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'activate', 'chooseCitation', 'chooseDate', 'chooseLanguage', 'chooseVoice', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
+  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'activate', 'chooseCitation', 'chooseRecent', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
     .map((name) => [name, (...args) => calls.push([name, ...args])]));
   experience.canHandleBack = () => false;
   const page = definition(pageSource, {
@@ -90,7 +90,7 @@ test('controller view patches reach all four string lines and menu fields throug
   const patch = {
     mode: 'reading', dateLabel: '12/08', sectionLabel: '经文 1/6',
     line1: '第一の自作行。', line2: '第二の自作行。', line3: '', line4: '第四の自作行。', statusLabel: '',
-    choiceIndex: 2, candidateDate: '2026-12-09', languageLabel: '中文', selectedLanguage: 'zh-CN', voiceText: '明日', notice: '',
+    choiceIndex: 2, hasRecent: true, languageLabel: '中文', selectedLanguage: 'zh-CN', notice: '',
   };
   h.factoryArguments[0].onChange(patch);
   assert.equal(h.patches.length, 1);
@@ -115,19 +115,18 @@ test('Page consumes each reading key once and leaves root Backspace and GlobalHo
   assert.equal(h.calls.length, count);
 });
 
-test('Page custom events forward one activation, date, language or voice choice to the controller', () => {
+test('Page custom events forward one activation or menu choice to the controller', () => {
   const h = pageHarness();
   h.instance.onLoad(null);
   h.calls.length = 0;
   h.instance.onReaderActivate();
   h.instance.onChooseCitation();
-  h.instance.onChooseDate();
+  h.instance.onChooseRecent();
   h.instance.onChooseLanguage();
-  h.instance.onChooseVoice();
   h.instance.onChooseViewport();
   h.instance.onReturnDaily();
   h.instance.onExitAgent();
-  assert.deepEqual(h.calls, [['activate'], ['chooseCitation'], ['chooseDate'], ['chooseLanguage'], ['chooseVoice'], ['chooseViewport'], ['returnDaily'], ['chooseExit']]);
+  assert.deepEqual(h.calls, [['activate'], ['chooseCitation'], ['chooseRecent'], ['chooseLanguage'], ['chooseViewport'], ['returnDaily'], ['chooseExit']]);
 });
 
 test('Page exitAgent stops world awareness and invokes wx.exitMiniProgram or window.close fallback', () => {
@@ -186,38 +185,35 @@ test('Page lifecycle hides, shows and destroys its controller, then ignores late
   h.instance.onShow();
   h.instance.onHide();
   h.instance.onReaderActivate();
-  h.instance.onChooseDate();
+  h.instance.onChooseRecent();
   h.instance.onChooseLanguage();
-  h.instance.onChooseVoice();
   h.instance.onKeyUp({ code: 'Enter', preventDefault() { throw new Error('Unmounted Page intercepted input'); } });
   assert.deepEqual(h.calls, [['hide'], ['show'], ['destroy']]);
 });
 
-test('component activation forwards reading, language retry and voice actions while blocking menu and loading taps', () => {
-  for (const mode of ['reading', 'date-adjust', 'voice-listening', 'voice-confirm', 'voice-error', 'date-error', 'language-error']) {
+test('component activation forwards reading and language retry actions while blocking menu and loading taps', () => {
+  for (const mode of ['reading', 'language-error']) {
     const h = cardHarness(mode);
     h.instance.activateReader();
     assert.deepEqual(h.events, ['readeractivate'], mode);
   }
-  for (const mode of ['date-menu', 'date-loading', 'language-loading']) {
+  for (const mode of ['daily-menu', 'language-loading']) {
     const h = cardHarness(mode);
     h.instance.activateReader();
     assert.deepEqual(h.events, [], mode);
   }
 });
 
-test('component date, language and voice choices emit distinct events without a reader activation', () => {
-  const h = cardHarness('date-menu');
-  h.instance.chooseDate();
+test('component recent reading and language choices emit distinct events without a reader activation', () => {
+  const h = cardHarness('daily-menu');
+  h.instance.chooseRecent();
   h.instance.activateReader();
   h.instance.chooseLanguage();
   h.instance.activateReader();
-  h.instance.chooseVoice();
-  h.instance.activateReader();
-  assert.deepEqual(h.events, ['choosedate', 'chooselanguage', 'choosevoice']);
+  assert.deepEqual(h.events, ['chooserecent', 'chooselanguage']);
 });
 
-test('the component boundary isolates date voice and the conditional book-search entry', () => {
+test('the component boundary isolates recent reading and the conditional book-search entry', () => {
   const { card } = cardHarness('reading');
   for (const key of ['line1', 'line2', 'line3', 'line4']) {
     assert.equal(card.properties[key].type, String);
@@ -225,10 +221,11 @@ test('the component boundary isolates date voice and the conditional book-search
     assert.match(pageSource, new RegExp(`${key}="\\{\\{${key}\\}\\}"`));
   }
   const template = cardSource.match(/<template>\s*([\s\S]*?)<\/template>/)[1];
-  assert.equal((template.match(/<button\b/g) || []).length, 1);
+  assert.doesNotMatch(template, /日期|chooseDate|chooseVoice|candidateDate/);
+  assert.match(template, /最近阅读/);
+  assert.match(template, /hasRecent \? '' : '暂无记录'/);
   assert.match(template, /<view\b[^>]*ink:if="\{\{bookSearchVisible\}\}"[^>]*catchtap="searchBooks"/);
-  assert.match(template, /<button\b[^>]*catchtap="chooseVoice"[^>]*>语音指定日期<\/button>/);
-  assert.match(template, /<view\b[^>]*class="date-choice[^>]*catchtap="chooseDate"/);
+  assert.match(template, /<view\b[^>]*class="recent-choice[^>]*catchtap="chooseRecent"/);
   assert.match(template, /<view\b[^>]*class="language-choice[^>]*catchtap="chooseLanguage"/);
   assert.equal(card.properties.languageLabel.type, String);
   assert.equal(card.properties.languagePersistence.type, String);
@@ -236,9 +233,9 @@ test('the component boundary isolates date voice and the conditional book-search
   assert.match(template, /languagePersistence === 'session' \? '（本次）'/);
   assert.match(pageSource, /languageLabel="\{\{languageLabel\}\}"/);
   assert.match(pageSource, /bindreaderactivate="onReaderActivate"/);
-  assert.match(pageSource, /bindchoosedate="onChooseDate"/);
+  assert.match(pageSource, /bindchooserecent="onChooseRecent"/);
   assert.match(pageSource, /bindchooselanguage="onChooseLanguage"/);
-  assert.match(pageSource, /bindchoosevoice="onChooseVoice"/);
+  assert.doesNotMatch(pageSource, /bindchoosevoice|bindchoosedate/);
 });
 
 test('the explicit book-search and reading-history entries forward independent events', () => {
@@ -252,20 +249,18 @@ test('the explicit book-search and reading-history entries forward independent e
   const loading = cardHarness('book-search-loading'); loading.instance.activateReader(); assert.deepEqual(loading.events, []);
 });
 
-test('menu order and focus indices distinguish conditional citation jump, date, language, voice, viewport and bottom exit action', () => {
+test('menu order and focus indices distinguish conditional citation jump, recent reading, language, viewport and bottom exit action', () => {
   const template = cardSource.match(/<template>\s*([\s\S]*?)<\/template>/)[1];
-  const start = template.indexOf('class="date-menu"');
+  const start = template.indexOf('class="daily-menu"');
   const menu = template.slice(start, template.indexOf('class="mode-body"', start));
-  assert(menu.indexOf('catchtap="chooseCitation"') < menu.indexOf('catchtap="chooseDate"'));
-  assert(menu.indexOf('catchtap="chooseDate"') < menu.indexOf('catchtap="chooseLanguage"'));
-  assert(menu.indexOf('catchtap="chooseLanguage"') < menu.indexOf('catchtap="chooseVoice"'));
-  assert(menu.indexOf('catchtap="chooseVoice"') < menu.indexOf('catchtap="chooseViewport"'));
+  assert(menu.indexOf('catchtap="chooseCitation"') < menu.indexOf('catchtap="chooseRecent"'));
+  assert(menu.indexOf('catchtap="chooseRecent"') < menu.indexOf('catchtap="chooseLanguage"'));
+  assert(menu.indexOf('catchtap="chooseLanguage"') < menu.indexOf('catchtap="chooseViewport"'));
   assert(menu.indexOf('catchtap="chooseViewport"') < menu.indexOf('catchtap="exitAgent"'));
   assert.match(menu, /class="citation-choice \{\{choiceIndex === 0 \?/);
-  assert.match(menu, /class="date-choice \{\{choiceIndex === \(hasCitation \? 1 : 0\) \?/);
+  assert.match(menu, /class="recent-choice \{\{choiceIndex === \(hasCitation \? 1 : 0\) \?/);
   assert.match(menu, /class="language-choice \{\{choiceIndex === \(hasCitation \? 2 : 1\) \?/);
-  assert.match(menu, /class="voice-choice \{\{choiceIndex === \(hasCitation \? 3 : 2\) \?/);
-  assert.match(menu, /class="viewport-choice \{\{choiceIndex === \(hasCitation \? 4 : 3\) \?/);
+  assert.match(menu, /class="viewport-choice \{\{choiceIndex === \(hasCitation \? 3 : 2\) \?/);
   const bibleStart = template.indexOf('class="bible-menu"');
   const bibleMenu = template.slice(bibleStart, template.indexOf('class="mode-body"', bibleStart));
   assert(bibleMenu.indexOf('catchtap="returnDaily"') < bibleMenu.indexOf('catchtap="chooseViewport"'));
