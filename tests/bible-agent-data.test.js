@@ -141,3 +141,26 @@ test('chapter validation rejects wrong identity, corrupted offsets, reversed ver
     await assert.rejects(client.readChapter(19, 3, 'ja'), { code: 'INVALID_DATA' });
   }
 });
+
+test('explicit edition requests reject mismatched response identities, invalid IDs and duplicate discovery records', async () => {
+  const entry = { ...books().edition, lang: 'ja', is_default: true };
+  const client = createBibleDataSource({ config, fetchImpl: async (url) =>
+    response(url.includes('/editions?') ? { editions: [entry, entry] } : url.includes('/books?') ? books() : chapter()) });
+  await assert.rejects(client.readEditions('ja'), { code: 'INVALID_DATA' });
+  await assert.rejects(client.readBooks('ja', 'different'), { code: 'INVALID_DATA' });
+  await assert.rejects(client.readChapter(19, 3, 'ja', 'different'), { code: 'INVALID_DATA' });
+  await assert.rejects(client.readChapter(19, 3, 'ja', 'a&lang=en'), { code: 'INVALID_EDITION' });
+});
+
+test('a cached language default cannot satisfy an invalid explicit edition', async () => {
+  const client = createBibleDataSource({ config, bilingualPrefetch: true, fetchImpl: async (url) => {
+    const lang = new URL(url).searchParams.get('lang');
+    return response(url.includes('/books?') ? books(lang) : chapter(lang));
+  } });
+  await client.readBooks('ja');
+  await client.readChapter(19, 3, 'ja');
+  for (const id of ['', ['self-authored-ja']]) {
+    await assert.rejects(client.readBooks('ja', id), { code: 'INVALID_EDITION' });
+    await assert.rejects(client.readChapter(19, 3, 'ja', id), { code: 'INVALID_EDITION' });
+  }
+});

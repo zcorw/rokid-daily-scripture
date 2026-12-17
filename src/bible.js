@@ -1,20 +1,22 @@
 // Read-only D1 metadata + integrity-checked R2 chapters. Source HTML is data only.
 const LANGUAGES = new Set(['zh-CN', 'ja']);
-const ROUTES = new Set(['/bible/books', '/bible/chapter', '/bible/read']);
+const ROUTES = new Set(['/bible/editions', '/bible/books', '/bible/chapter', '/bible/read']);
 const WHITE_SPACE = /[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/gu;
 const SHA256 = /^[a-f0-9]{64}$/i;
 const COMMON_HEADERS = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
   'Access-Control-Allow-Origin': '*', 'Referrer-Policy': 'no-referrer',
 };
+const EDITION_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/;
 const SQL = {
-  edition: 'SELECT lang, edition_id, title, revision, source_hash, book_count, chapter_count, verse_row_count, object_prefix FROM bible_editions WHERE lang = ?1 LIMIT 1',
-  books: 'SELECT book_id, name, section, chapter_count, verse_row_count FROM bible_books WHERE lang = ?1 ORDER BY book_id',
-  alias: 'SELECT book_id FROM bible_book_aliases WHERE lang = ?1 AND alias = ?2 LIMIT 1',
-  book: 'SELECT book_id, name, section, chapter_count, verse_row_count FROM bible_books WHERE lang = ?1 AND book_id = ?2 LIMIT 1',
-  chapters: 'SELECT chapter_number, verse_row_count FROM bible_chapters WHERE lang = ?1 AND book_id = ?2 ORDER BY chapter_number',
-  chapter: 'SELECT chapter_number, source_chapter_id, verse_row_count, object_key, object_offset, object_sha256, object_bytes FROM bible_chapters WHERE lang = ?1 AND book_id = ?2 AND chapter_number = ?3 LIMIT 1',
-  verse: 'SELECT verse_number, verse_id, kind, label, verse_index, anchor_id, start_utf16, end_utf16, offset_match FROM bible_verses WHERE lang = ?1 AND book_id = ?2 AND chapter_number = ?3 AND verse_number = ?4 LIMIT 1',
+  editions: 'SELECT lang, edition_id, title, revision, is_default FROM bible_editions_v2 WHERE published = 1 AND (? IS NULL OR lang = ?) ORDER BY lang, is_default DESC, edition_id',
+  edition: 'SELECT lang, edition_id, title, revision, source_hash, book_count, chapter_count, verse_row_count, object_prefix FROM bible_editions_v2 WHERE lang = ? AND published = 1 AND ((? IS NULL AND is_default = 1) OR edition_id = ?) LIMIT 1',
+  books: 'SELECT book_id, name, section, chapter_count, verse_row_count FROM bible_books_v2 WHERE edition_id = ? ORDER BY book_id',
+  alias: 'SELECT book_id FROM bible_book_aliases_v2 WHERE edition_id = ? AND alias = ? LIMIT 1',
+  book: 'SELECT book_id, name, section, chapter_count, verse_row_count FROM bible_books_v2 WHERE edition_id = ? AND book_id = ? LIMIT 1',
+  chapters: 'SELECT chapter_number, verse_row_count FROM bible_chapters_v2 WHERE edition_id = ? AND book_id = ? ORDER BY chapter_number',
+  chapter: 'SELECT chapter_number, source_chapter_id, verse_row_count, object_key, object_offset, object_sha256, object_bytes FROM bible_chapters_v2 WHERE edition_id = ? AND book_id = ? AND chapter_number = ? LIMIT 1',
+  verse: 'SELECT verse_number, verse_id, kind, label, verse_index, anchor_id, start_utf16, end_utf16, offset_match FROM bible_verses_v2 WHERE edition_id = ? AND book_id = ? AND chapter_number = ? AND verse_number = ? LIMIT 1',
 };
 
 class BibleError extends Error {
@@ -44,13 +46,18 @@ function parseInteger(value, name, minimum) {
 }
 
 function parameters(url) {
-  const allowed = url.pathname === '/bible/books' ? new Set(['lang', 'book']) : new Set(['lang', 'book', 'chapter', 'verse']);
+  const listing = url.pathname === '/bible/editions';
+  const allowed = new Set(listing ? ['lang'] : ['lang', 'edition', 'book']);
+  if (!listing && url.pathname !== '/bible/books') { allowed.add('chapter'); allowed.add('verse'); }
   for (const name of url.searchParams.keys()) {
     if (!allowed.has(name)) throw new BibleError(400, 'INVALID_PARAMETER', 'An unknown query parameter was supplied.');
     if (url.searchParams.getAll(name).length !== 1) throw new BibleError(400, `INVALID_${name === 'lang' ? 'LANGUAGE' : name.toUpperCase()}`, `Supply ${name} only once.`);
   }
   const lang = url.searchParams.has('lang') ? url.searchParams.get('lang') : 'zh-CN';
   if (!LANGUAGES.has(lang)) throw new BibleError(400, 'INVALID_LANGUAGE', 'Use lang=zh-CN or lang=ja.');
+  if (listing) return { lang: url.searchParams.get('lang') };
+  const edition = url.searchParams.get('edition');
+  if (edition !== null && !EDITION_ID.test(edition)) throw new BibleError(400, 'INVALID_EDITION', 'Invalid edition ID.');
   const bookInput = url.searchParams.get('book');
   let book;
   if (bookInput !== null) {
@@ -63,11 +70,11 @@ function parameters(url) {
       book = { id };
     } else book = { alias };
   }
-  if (url.pathname === '/bible/books') return { lang, book };
+  if (url.pathname === '/bible/books') return { lang, edition, book };
   if (!book) throw new BibleError(400, 'INVALID_BOOK', 'The book parameter is required.');
   const chapter = parseInteger(url.searchParams.get('chapter'), 'chapter', 1);
   const verse = url.searchParams.has('verse') ? parseInteger(url.searchParams.get('verse'), 'verse', 0) : undefined;
-  return { lang, book, chapter, verse };
+  return { lang, edition, book, chapter, verse };
 }
 
 async function first(db, sql, values) {
@@ -85,15 +92,15 @@ function validateBook(book) {
   requireValid(plainObject(book) && integer(book.book_id, 1) && book.book_id <= 66
     && nonempty(book.name) && nonempty(book.section) && integer(book.chapter_count, 1) && integer(book.verse_row_count, 1));
 }
-async function getBook(db, lang, query) {
+async function getBook(db, editionId, query) {
   let id = query.id;
   if (!id) {
-    const alias = await first(db, SQL.alias, [lang, query.alias]);
+    const alias = await first(db, SQL.alias, [editionId, query.alias]);
     if (!alias) throw new BibleError(404, 'NO_BOOK', 'This Bible book was not found.');
     requireValid(integer(alias.book_id, 1) && alias.book_id <= 66);
     id = alias.book_id;
   }
-  const book = await first(db, SQL.book, [lang, id]);
+  const book = await first(db, SQL.book, [editionId, id]);
   if (!book) throw new BibleError(404, 'NO_BOOK', 'This Bible book was not found.');
   validateBook(book); requireValid(book.book_id === id);
   return book;
@@ -159,10 +166,12 @@ function validateChapter(body, edition, book, metadata, lang, chapter) {
 }
 
 async function chapterObject(bucket, edition, book, metadata, lang, chapter) {
-  const prefix = `bible/v1/${lang}/${edition.source_hash.slice(0, 16).toLowerCase()}`;
+  const hash = edition.source_hash.slice(0, 16).toLowerCase();
+  const prefix = edition.object_prefix;
+  requireValid(prefix === `bible/v1/${lang}/${hash}` || prefix === `bible/v1/${lang}/${edition.edition_id}/${hash}`);
   const key = `${prefix}/${book.book_id}.jsonl`;
   requireValid(metadata.chapter_number === chapter && integer(metadata.verse_row_count, 1)
-    && nonempty(String(metadata.source_chapter_id ?? '')) && edition.object_prefix === prefix
+    && nonempty(String(metadata.source_chapter_id ?? ''))
     && metadata.object_key === key && SHA256.test(metadata.object_sha256)
     && integer(metadata.object_offset) && integer(metadata.object_bytes, 1)
     && Number.isSafeInteger(metadata.object_offset + metadata.object_bytes));
@@ -191,8 +200,8 @@ function htmlPolicy() {
   })).then(([style, script]) => `default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; style-src ${style}; script-src ${script}`);
   return contentPolicy;
 }
-function readUrl(lang, book, chapter) {
-  return `/bible/read?lang=${encodeURIComponent(lang)}&book=${book}&chapter=${chapter}`;
+function readUrl(lang, book, chapter, edition) {
+  return `/bible/read?lang=${encodeURIComponent(lang)}&book=${book}&chapter=${chapter}&edition=${encodeURIComponent(edition)}`;
 }
 async function htmlReader(body, book, target) {
   let cursor = 0, article = '';
@@ -204,10 +213,10 @@ async function htmlReader(body, book, target) {
   }
   article += escapeHtml(body.text.slice(cursor));
   const label = `${body.book_name} ${body.chapter}`;
-  const previous = body.chapter > 1 ? `<a href="${escapeHtml(readUrl(body.lang, body.book_id, body.chapter - 1))}">上一章</a>` : '';
-  const next = body.chapter < book.chapter_count ? `<a href="${escapeHtml(readUrl(body.lang, body.book_id, body.chapter + 1))}">下一章</a>` : '';
+  const previous = body.chapter > 1 ? `<a href="${escapeHtml(readUrl(body.lang, body.book_id, body.chapter - 1, body.edition_id))}">上一章</a>` : '';
+  const next = body.chapter < book.chapter_count ? `<a href="${escapeHtml(readUrl(body.lang, body.book_id, body.chapter + 1, body.edition_id))}">下一章</a>` : '';
   const targetNote = target ? `<aside>定位：第 ${target.verse} 节${target.kind === 'superscription' ? '（诗题）' : target.kind === 'omitted' ? '（原文缺省标记）' : ''}；仍显示完整章节。</aside>` : '';
-  const html = `<!doctype html><html lang="${body.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(label)}</title><style>${STYLES}</style></head><body><nav><a href="/bible/books?lang=${encodeURIComponent(body.lang)}">书卷与章节</a>${previous}${next}</nav><h1>${escapeHtml(label)}</h1>${targetNote}<main id="chapter-text">${article}</main>${target ? `<script>${SCROLL}</script>` : ''}</body></html>`;
+  const html = `<!doctype html><html lang="${body.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(label)}</title><style>${STYLES}</style></head><body><nav><a href="/bible/books?lang=${encodeURIComponent(body.lang)}&amp;edition=${encodeURIComponent(body.edition_id)}">书卷与章节</a>${previous}${next}</nav><h1>${escapeHtml(label)}</h1>${targetNote}<main id="chapter-text">${article}</main>${target ? `<script>${SCROLL}</script>` : ''}</body></html>`;
   return new Response(html, { headers: { ...COMMON_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': await htmlPolicy() } });
 }
 
@@ -224,32 +233,43 @@ export async function handleBibleRequest(request, env) {
     const query = parameters(url), { lang } = query;
     const db = env?.BIBLE_DB;
     if (!db || typeof db.prepare !== 'function') throw new BibleError(503, 'D1_UNAVAILABLE', 'Bible metadata storage is unavailable.');
-    const edition = await first(db, SQL.edition, [lang]);
+    if (url.pathname === '/bible/editions') {
+      const rows = await all(db, SQL.editions, [lang, lang]);
+      const editions = rows.map((row) => {
+        requireValid(LANGUAGES.has(row.lang) && (!lang || row.lang === lang)
+          && nonempty(row.edition_id) && EDITION_ID.test(row.edition_id) && nonempty(row.title)
+          && typeof row.revision === 'string' && [0, 1].includes(row.is_default));
+        return { lang: row.lang, edition_id: row.edition_id, title: row.title, revision: row.revision, is_default: row.is_default === 1 };
+      });
+      return json({ editions });
+    }
+    const edition = await first(db, SQL.edition, [lang, query.edition, query.edition]);
     if (!edition) throw new BibleError(404, 'NO_EDITION', 'No Bible edition is available for this language.');
-    requireValid(edition.lang === lang && nonempty(edition.edition_id) && nonempty(edition.title)
+    requireValid(edition.lang === lang && nonempty(edition.edition_id) && EDITION_ID.test(edition.edition_id)
+      && (!query.edition || query.edition === edition.edition_id) && nonempty(edition.title)
       && typeof edition.revision === 'string' && SHA256.test(edition.source_hash) && integer(edition.book_count, 1));
     const editionInfo = { edition_id: edition.edition_id, title: edition.title, revision: edition.revision };
     if (url.pathname === '/bible/books' && !query.book) {
-      const books = await all(db, SQL.books, [lang]);
+      const books = await all(db, SQL.books, [edition.edition_id]);
       requireValid(books.length === edition.book_count);
       let previous = 0;
       for (const book of books) { validateBook(book); requireValid(book.book_id > previous); previous = book.book_id; }
       return json({ lang, edition: editionInfo, books });
     }
-    const book = await getBook(db, lang, query.book);
+    const book = await getBook(db, edition.edition_id, query.book);
     if (url.pathname === '/bible/books') {
-      const chapters = await all(db, SQL.chapters, [lang, book.book_id]);
+      const chapters = await all(db, SQL.chapters, [edition.edition_id, book.book_id]);
       requireValid(chapters.length === book.chapter_count && chapters.every((chapter, index) =>
         chapter.chapter_number === index + 1 && integer(chapter.verse_row_count, 1)));
       return json({ lang, edition: editionInfo, book, chapters });
     }
-    const metadata = await first(db, SQL.chapter, [lang, book.book_id, query.chapter]);
+    const metadata = await first(db, SQL.chapter, [edition.edition_id, book.book_id, query.chapter]);
     if (!metadata) throw new BibleError(404, 'NO_CHAPTER', 'This Bible chapter was not found.');
     if (!env?.BIBLE_BUCKET || typeof env.BIBLE_BUCKET.get !== 'function') throw new BibleError(503, 'R2_UNAVAILABLE', 'Bible chapter storage is unavailable.');
     const body = await chapterObject(env.BIBLE_BUCKET, edition, book, metadata, lang, query.chapter);
     let target = null;
     if (query.verse !== undefined) {
-      const row = await first(db, SQL.verse, [lang, book.book_id, query.chapter, query.verse]);
+      const row = await first(db, SQL.verse, [edition.edition_id, book.book_id, query.chapter, query.verse]);
       const verse = body.verses.find((value) => value.verse === query.verse);
       if (!row && !verse) throw new BibleError(404, 'NO_VERSE', 'This verse number is not present in the source chapter.');
       requireValid(verse && row && row.verse_number === verse.verse && String(row.verse_id) === String(verse.verse_id)

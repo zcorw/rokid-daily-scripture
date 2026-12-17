@@ -199,3 +199,134 @@ test('recent reading follows the citation row and reopens the saved page without
   assert.equal(h.last().citationLabel, '约3:16');
   h.experience.destroy();
 });
+
+function editionHarness(extra = {}) {
+  const catalog = (lang, id = lang + '-a') => ({ ...makeCatalog(lang),
+    edition: { edition_id: id, title: '测试译本' + id, revision: '1' } });
+  return harness({
+    readBooks: async (lang, id) => catalog(lang, id),
+    readEditions: async (lang) => ['a', 'b', 'c', 'd'].map(suffix => catalog(lang, lang + '-' + suffix).edition),
+    readChapter: async (book, n, lang, id) => ({ ...makeChapter(book, n, lang), edition_id: id }),
+    ...extra,
+  });
+}
+
+async function openJohn(h) {
+  await h.experience.start({ lang: 'zh-CN' });
+  h.experience.handleKey('ArrowDown');
+  h.experience.activate();
+  await h.experience.activate();
+  assert.equal(h.last().chapterNumber, 3);
+  assert.equal(h.last().bookId, 43);
+}
+
+test('edition picker follows language, preserves verse highlights and stores independent language preferences', async () => {
+  const values = new Map();
+  const preferenceStore = { getItem: k => values.get(k), setItem: (k, v) => values.set(k, v) };
+  const h = editionHarness({ preferenceStore });
+  const e = h.experience;
+  await openJohn(h);
+  const before = h.last();
+  assert.equal(before.editionId, 'zh-CN-a');
+  e.activate(); e.handleKey('ArrowDown'); await e.activate();
+  assert.equal(h.last().mode, 'edition-list');
+  assert.match(h.last().line1, /^✓ /);
+  e.handleKey('ArrowDown'); await e.activate();
+  assert.equal(h.last().editionId, 'zh-CN-b');
+  assert.match(h.last().dateLabel, /测试译本/);
+  assert.match(highlightedText(h.last()), /第16节/);
+  assert.equal(h.last().historyCount, 2);
+  e.activate(); await e.chooseLanguage();
+  assert.equal(h.last().editionId, 'ja-a');
+  e.activate(); await e.chooseEdition(); e.handleKey('ArrowDown'); e.handleKey('ArrowDown'); await e.activate();
+  assert.equal(h.last().editionId, 'ja-c');
+  e.activate(); await e.chooseLanguage();
+  assert.equal(h.last().editionId, 'zh-CN-b');
+  assert.equal(h.last().historyCount, 4);
+  assert.match(highlightedText(h.last()), /第16节/);
+  e.handleKey('ArrowDown');
+  const saved = h.last().pageIndex;
+  e.destroy();
+
+  const restarted = editionHarness({ preferenceStore });
+  await restarted.experience.start({ lang: 'ja' });
+  restarted.experience.activate(); await restarted.experience.chooseRecent();
+  assert.equal(restarted.last().editionId, 'zh-CN-b');
+  assert.equal(restarted.last().pageIndex, saved);
+  assert.deepEqual(restarted.last().highlightedVerses, []);
+  restarted.experience.destroy();
+  const direct = editionHarness({ preferenceStore });
+  await openJohn(direct);
+  assert.equal(direct.last().editionId, 'zh-CN-b');
+  direct.experience.destroy();
+});
+
+test('cancel during discovery or chapter load prevents a late commit, including hide/show', async () => {
+  for (const stage of ['discovery', 'chapter', 'hide']) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = editionHarness({
+      ...(stage === 'discovery' ? { readEditions: () => gate } : {}),
+      readChapter: async (book, n, lang, id) => {
+        if (id.endsWith('-b')) await gate;
+        return { ...makeChapter(book, n, lang), edition_id: id };
+      },
+    });
+    const e = h.experience;
+    await openJohn(h);
+    const old = h.last();
+    e.activate();
+    let pending = e.chooseEdition();
+    if (stage !== 'discovery') {
+      await pending;
+      e.handleKey('ArrowDown');
+      pending = e.activate();
+      await tick();
+    }
+    assert.equal(h.last().mode, 'bible-loading');
+    if (stage === 'hide') { e.hide(); e.show(); } else assert(e.handleBack());
+    release([]); await pending;
+    assert.equal(h.last().mode, 'reading');
+    assert.equal(h.last().editionId, old.editionId);
+    assert.equal(h.last().historyCount, 1);
+    assert.equal(h.last().pageIndex, old.pageIndex);
+    assert.equal(highlightedText(h.last()), highlightedText(old));
+    e.destroy();
+  }
+});
+
+test('selection errors keep the original chapter, retry handles missing verses and compact menu scrolls', async () => {
+  let fail = true;
+  const h = editionHarness({ hostViewport: { width: 480, height: 148 }, enableViewport: true, onExit() {},
+    readChapter: async (book, n, lang, id) => {
+      if (id.endsWith('-b') && fail) throw Error('暂时无法读取');
+      const chapter = makeChapter(book, n, lang);
+      if (id.endsWith('-b')) chapter.verses = chapter.verses.slice(0, 15);
+      return { ...chapter, edition_id: id };
+    },
+  });
+  await openJohn(h);
+  const e = h.experience;
+  const page = h.last().pageIndex;
+  e.activate();
+  for (let i = 1; i <= 5; i++) {
+    e.handleKey('ArrowDown');
+    assert.equal(h.last().choiceIndex, i % 5);
+    assert(h.last().menuStart <= i % 5 && i % 5 < h.last().menuEnd);
+  }
+  await e.chooseEdition();
+  for (let i = 0; i < 3; i++) e.handleKey('ArrowDown');
+  assert.match(h.last().line1, /zh-CN-d/);
+  e.handleBack();
+  assert.equal(h.last().pageIndex, page);
+  e.activate(); await e.chooseEdition(); e.handleKey('ArrowDown'); await e.activate();
+  assert.equal(h.last().mode, 'bible-error');
+  assert.equal(h.last().editionId, 'zh-CN-a');
+  assert.equal(h.last().pageIndex, page);
+  assert.equal(h.last().historyCount, 1);
+  fail = false; await e.activate();
+  assert.equal(h.last().editionId, 'zh-CN-b');
+  assert.equal(h.last().pageIndex, 0);
+  assert.match(h.last().notice, /该译本无对应节/);
+  e.destroy();
+});

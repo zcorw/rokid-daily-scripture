@@ -1,5 +1,6 @@
-// Dedicated 10-item Bible reading history (book + chapter + last page/offset/verse).
-// Deduplicates by (book_id, chapter), keeping most-recent reads first.
+import { validEditionId } from './bible-data-source.js';
+
+// Deduplicates by (editionId, book_id, chapter), keeping most-recent reads first.
 
 export const READING_HISTORY_KEY = 'rokid-daily-scripture.bible.reading-history';
 export const MAX_HISTORY_ITEMS = 10;
@@ -23,7 +24,10 @@ function sanitizeEntry(raw) {
   const columns = Number.isSafeInteger(raw.columns) && raw.columns >= 1 ? raw.columns : null;
   const lines = Number.isSafeInteger(raw.lines) && raw.lines >= 1 ? raw.lines : null;
   const updatedAt = Number.isSafeInteger(raw.updatedAt) && raw.updatedAt >= 0 ? raw.updatedAt : 0;
-  return { book_id: raw.book_id, chapter: raw.chapter, pageIndex, offsetUtf16, verse, lang, columns, lines, updatedAt };
+  if (raw.editionId != null && !validEditionId(raw.editionId)) return null;
+  const editionId = raw.editionId ?? null;
+  const editionTitle = typeof raw.editionTitle === 'string' ? raw.editionTitle.slice(0, 80) : '';
+  return { editionId, editionTitle, book_id: raw.book_id, chapter: raw.chapter, pageIndex, offsetUtf16, verse, lang, columns, lines, updatedAt };
 }
 
 export function createReadingHistory({ preferenceStore, maxItems = MAX_HISTORY_ITEMS, now = () => Date.now() } = {}) {
@@ -46,7 +50,7 @@ export function createReadingHistory({ preferenceStore, maxItems = MAX_HISTORY_I
             const entries = parsed.map(sanitizeEntry).filter(Boolean);
             entries.sort((a, b) => b.updatedAt - a.updatedAt);
             for (const clean of entries) {
-              const key = `${clean.book_id}:${clean.chapter}`;
+              const key = `${clean.editionId ?? ''}:${clean.book_id}:${clean.chapter}`;
               if (seen.has(key)) continue;
               seen.add(key);
               items.push(clean);
@@ -79,7 +83,8 @@ export function createReadingHistory({ preferenceStore, maxItems = MAX_HISTORY_I
       if (!entry) return false;
       items = [
         entry,
-        ...items.filter((existing) => !(existing.book_id === entry.book_id && existing.chapter === entry.chapter)),
+        ...items.filter((existing) => !(existing.book_id === entry.book_id && existing.chapter === entry.chapter
+          && (existing.editionId === entry.editionId || (!existing.editionId && existing.lang === entry.lang)))),
       ].slice(0, limit);
       persist();
       return true;

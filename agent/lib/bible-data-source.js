@@ -21,8 +21,14 @@ function endpointBase(value) {
   return value.replace(/\/+$/, '');
 }
 
+export const validEditionId = (value) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(value);
+function checkEdition(edition) {
+  if (edition != null && !validEditionId(edition)) throw new BibleDataError('INVALID_EDITION', '译本编号无效');
+}
+const editionQuery = (lang, edition) => edition == null ? { lang } : { lang, edition };
+
 function validateEdition(value) {
-  return object(value) && nonempty(value.edition_id) && nonempty(value.title) && typeof value.revision === 'string';
+  return object(value) && validEditionId(value.edition_id) && nonempty(value.title) && typeof value.revision === 'string';
 }
 function validateBook(value) {
   return object(value) && integer(value.book_id, 1) && value.book_id <= 66 && nonempty(value.name)
@@ -89,9 +95,23 @@ export function createBibleDataSource({ config = {},
     } finally { if (timer !== undefined) clearTimeoutFn(timer); }
   }
 
-  async function fetchBooks(lang) {
-    const result = await get('/bible/books', { lang }, 'NO_EDITION');
+  async function readEditions(lang) {
+    if (!validLanguage(lang)) throw new BibleDataError('INVALID_LANGUAGE', '仅支持中文或日文圣经');
+    const result = await get('/bible/editions', { lang }, 'NO_EDITION');
+    if (!Array.isArray(result?.editions)) failData();
+    const seen = new Set();
+    for (const entry of result.editions) {
+      if (!validateEdition(entry) || entry.lang !== lang || typeof entry.is_default !== 'boolean' || seen.has(entry.edition_id)) failData();
+      seen.add(entry.edition_id);
+    }
+    if (!seen.size) throw new BibleDataError('NO_EDITION', '当前语言没有可用译本');
+    return result.editions;
+  }
+
+  async function fetchBooks(lang, edition) {
+    const result = await get('/bible/books', editionQuery(lang, edition), 'NO_EDITION');
     if (!object(result) || result.lang !== lang || !validateEdition(result.edition)
+      || (edition != null && result.edition.edition_id !== edition)
       || !Array.isArray(result.books) || !result.books.length) failData();
     let previous = 0;
     for (const book of result.books) {
@@ -101,23 +121,25 @@ export function createBibleDataSource({ config = {},
     return result;
   }
 
-  function loadBooksCached(lang) {
-    if (booksCache.has(lang)) return Promise.resolve(booksCache.get(lang));
-    if (booksInFlight.has(lang)) return booksInFlight.get(lang);
-    const pending = fetchBooks(lang).then((result) => {
-      booksCache.set(lang, result);
+  function loadBooksCached(lang, edition) {
+    const key = `${lang}:${edition ?? ''}`;
+    if (booksCache.has(key)) return Promise.resolve(booksCache.get(key));
+    if (booksInFlight.has(key)) return booksInFlight.get(key);
+    const pending = fetchBooks(lang, edition).then((result) => {
+      remember(booksCache, key, result, 16);
+      if (!edition) remember(booksCache, `${lang}:${result.edition.edition_id}`, result, 16);
       return result;
     }).finally(() => {
-      if (booksInFlight.get(lang) === pending) booksInFlight.delete(lang);
+      if (booksInFlight.get(key) === pending) booksInFlight.delete(key);
     });
-    booksInFlight.set(lang, pending);
+    booksInFlight.set(key, pending);
     return pending;
   }
 
-  async function fetchChapter(bookId, chapter, lang) {
-    const result = await get('/bible/chapter', { book: bookId, chapter, lang }, 'NO_CHAPTER');
+  async function fetchChapter(bookId, chapter, lang, edition) {
+    const result = await get('/bible/chapter', { book: bookId, chapter, ...editionQuery(lang, edition) }, 'NO_CHAPTER');
     if (!object(result) || result.lang !== lang || result.book_id !== bookId || result.chapter !== chapter
-      || !nonempty(result.edition_id) || !nonempty(result.book_name) || !integer(result.source_chapter_id, 1)
+      || !validEditionId(result.edition_id) || (edition != null && result.edition_id !== edition) || !nonempty(result.book_name) || !integer(result.source_chapter_id, 1)
       || typeof result.html !== 'string' || typeof result.pre_text !== 'string' || typeof result.post_text !== 'string'
       || !object(result.source) || !/^[a-f0-9]{64}$/i.test(result.source.sqlite_sha256)) failData();
     try { validateBibleChapter(result); } catch { failData(); }
@@ -132,16 +154,19 @@ export function createBibleDataSource({ config = {},
     return result;
   }
 
-  function loadChapterCached(bookId, chapter, lang) {
-    const key = `${bookId}:${chapter}:${lang}`;
+  function loadChapterCached(bookId, chapter, lang, edition) {
+    const key = `${bookId}:${chapter}:${lang}:${edition ?? ''}`;
     if (chapterCache.has(key)) {
       const hit = chapterCache.get(key);
       remember(chapterCache, key, hit, maxChapterCacheEntries);
       return Promise.resolve(hit);
     }
     if (chapterInFlight.has(key)) return chapterInFlight.get(key);
-    const pending = fetchChapter(bookId, chapter, lang).then((result) => {
+    const pending = fetchChapter(bookId, chapter, lang, edition).then((result) => {
       remember(chapterCache, key, result, maxChapterCacheEntries);
+      if (!edition && maxChapterCacheEntries > 1) {
+        remember(chapterCache, `${bookId}:${chapter}:${lang}:${result.edition_id}`, result, maxChapterCacheEntries);
+      }
       return result;
     }).finally(() => {
       if (chapterInFlight.get(key) === pending) chapterInFlight.delete(key);
@@ -151,26 +176,26 @@ export function createBibleDataSource({ config = {},
   }
 
   return {
-    async readBooks(lang) {
+    readEditions,
+    async readBooks(lang, edition, siblingEdition) {
       if (!validLanguage(lang)) throw new BibleDataError('INVALID_LANGUAGE', '仅支持中文或日文圣经');
-      if (!bilingualPrefetch) return fetchBooks(lang);
+      checkEdition(edition);
+      if (!bilingualPrefetch) return fetchBooks(lang, edition);
       const sibling = lang === 'ja' ? 'zh-CN' : 'ja';
-      if (!booksCache.has(sibling) && !booksInFlight.has(sibling)) {
-        loadBooksCached(sibling).catch(() => {});
-      }
-      return loadBooksCached(lang);
+      if (siblingEdition == null || validEditionId(siblingEdition)) loadBooksCached(sibling, siblingEdition).catch(() => {});
+      return loadBooksCached(lang, edition);
     },
-    async readChapter(bookId, chapter, lang) {
+    async readChapter(bookId, chapter, lang, edition, siblingEdition) {
       if (!validLanguage(lang)) throw new BibleDataError('INVALID_LANGUAGE', '仅支持中文或日文圣经');
       if (!integer(bookId, 1) || bookId > 66) throw new BibleDataError('INVALID_BOOK', '书卷编号必须为 1–66 的整数');
       if (!integer(chapter, 1)) throw new BibleDataError('INVALID_CHAPTER', '章编号必须为正整数');
-      if (!bilingualPrefetch) return fetchChapter(bookId, chapter, lang);
+      checkEdition(edition);
+      if (!bilingualPrefetch) return fetchChapter(bookId, chapter, lang, edition);
       const sibling = lang === 'ja' ? 'zh-CN' : 'ja';
-      const siblingKey = `${bookId}:${chapter}:${sibling}`;
-      if (!chapterCache.has(siblingKey) && !chapterInFlight.has(siblingKey)) {
-        loadChapterCached(bookId, chapter, sibling).catch(() => {});
+      if (siblingEdition == null || validEditionId(siblingEdition)) {
+        loadChapterCached(bookId, chapter, sibling, siblingEdition).catch(() => {});
       }
-      return loadChapterCached(bookId, chapter, lang);
+      return loadChapterCached(bookId, chapter, lang, edition);
     },
   };
 }

@@ -73,7 +73,19 @@ A UTF-8 JSON array (no BOM) of Cloudflare Workers KV bulk entries:
 
 ## Target 2: Bible Library Data (`data/bible/`)
 
-Used by `npm run bible:upload` (R2) and `npm run bible:import:remote` (D1).
+### Adding an edition
+
+Use this path for a new translation or a fresh multi-edition library. Use the legacy layout below only for the original one-edition-per-language import. The daily KV format is independent.
+
+1. Generate `data/editions/<id>/edition.json` with `lang`, `edition_id`, `title`, string `revision`, lowercase SHA-256 `source_hash`, boolean `is_default` and a `books` array. Each of the 66 entries in canonical order contains `book_id`, `name`, `section` and optional `aliases` (an array of strings). Include cross-language names where available. Normalized aliases must be unambiguous within one edition.
+2. Choose a globally unique, persistent ID matching `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$`. Keep existing migrated IDs unchanged. The ID is independent of the source hash and revision. This additive importer supports immutable datasets. Re-run only for identical input. For another published revision that must coexist, use a distinct ID. Do not overwrite existing R2 objects with different bytes.
+3. Under that directory write `r2/bible/v1/<lang>/<id>/<source_hash_16>/<book_id>.jsonl` for books 1 through 66. Use the chapter JSON contract below, one LF-terminated UTF-8 line per chapter in ascending sequence starting at 1. Use positive integer source chapter IDs. Retain the edition ID, source hash and exact book name in every chapter. Represent omitted markers faithfully. Never infer cross-edition mappings for differently numbered chapters.
+4. Run `npm run bible:prepare-edition -- data/editions/<id>`. It validates the chapter display model, computes byte ranges and hashes, and emits a separate `upload-manifest.json` and `import-v2.sql`. Validate the SQL against a scratch SQLite database initialized with `migrations/bible-v2.sql`. Check the counts, hashes, offsets, default uniqueness and foreign keys. The five tables use the suffix `_v2`, with `edition_id` in place of the language key on books, aliases, chapters and verses. Keep exactly one published default per supported language that has data.
+5. Follow the [deployment sequence](README.md#deployment). Upload all shards before importing the index. The last statement publishes only after row counts match. Check the list, default and explicit catalog, chapter, verse and HTML navigation. A new edition appears when the picker is reopened. For a failed addition, keep the original default available and withhold the new edition by setting its `published` flag to 0. Retain previous shards for rollback.
+
+### Legacy import and upgrade
+
+The following layout uses `npm run bible:upload` (R2) and `npm run bible:import:remote` (D1). For existing installations, apply `migrations/bible-v2.sql` then `migrations/bible-upgrade.sql` before upgrading the Worker. The upgrade copies existing data, preserving R2 paths and default IDs. Never repeat the original import against a populated database.
 
 ### Directory Layout
 
@@ -202,7 +214,7 @@ Run these verification checks against the generated files before declaring compl
 
 1. **Daily Scripture check** (if `data/kv-bulk.bilingual.json` was generated):
    - Parse every entry; confirm `base64 === false`, unique valid ISO `key`, `validLocalizedRecord(JSON.parse(entry.value), entry.key) === true` (from `src/index.js`), and `buildReadingPages(localeRecord, { columns: 22, lines: 10 })` succeeds for every locale record.
-2. **Bible Library check** (if `data/bible/` was generated):
+2. **Legacy Bible Library check** (if `data/bible/` was generated):
    - Load `data/bible/import.sql` into a fresh SQLite DB and verify `PRAGMA foreign_key_check` returns zero rows.
    - For every entry in `data/bible/upload-manifest.json`, verify the file exists under `data/bible/`, and its byte size & SHA-256 match the manifest.
    - For every row in `bible_chapters`, read `[object_offset, object_offset + object_bytes)` from the local R2 shard, verify SHA-256 matches `object_sha256`, parse UTF-8 JSON, and pass `validateBibleChapter(chapter)` and `buildDisplayBiblePages(chapter, { columns: 22, lines: 10 })` (from `agent/lib/bible-reader-model.js`).

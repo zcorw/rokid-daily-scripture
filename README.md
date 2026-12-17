@@ -13,7 +13,8 @@ Publication text is converted locally from user-supplied sources and hosted on C
 - **Daily Scripture & Commentary**: Opens today's entry by default (configurable fixed timezone, default JST / `UTC+09:00`), with Chinese and Japanese language switching. You can pass an optional date at launch. The daily menu has no date controls.
 - **Recent Reading (最近阅读)** lets you resume the most recently viewed Bible chapter directly from the daily menu. It restores your page or matches your position when the layout or language changes. With no history, **暂无记录** appears and selecting the row keeps the menu open. Back returns to the daily page.
 - **Inline Citation Highlight & Jump-to-Verse**: Automatically highlights the first Bible citation on each daily page; supports head gestures (`shake` / `nod`) to cycle citations on the page, a top-of-menu **跳转原文** action to jump directly to the cited chapter/verse with inline verse highlighting, and double-tap return back to the daily page.
-- **Full 66-Book Bible Library & Reading History**: Double-tap from daily reading to browse all 66 books in canonical order → chapters → full-chapter reading with inline verse numbers (`[1]`, `[2]`, …), same-book cross-chapter paging, and verse-aligned language switching. A dedicated **历史** entry in the book-list header tracks the last 10 `(book, chapter)` reads (merging duplicates) and automatically resumes at the last viewed page.
+- **Full 66-Book Bible Library & Reading History**: Double-tap from daily reading to browse all 66 books in canonical order → chapters → full-chapter reading with inline verse numbers (`[1]`, `[2]`, …), same-book cross-chapter paging, and verse-aligned language switching. A dedicated **历史** entry in the book-list header tracks the last 10 `(edition, book, chapter)` reads (merging duplicates) and automatically resumes at the last viewed page.
+- **Bible editions**. Open **译本** in the Bible reading menu to refresh the available editions. Swipe to select, tap to confirm or go back to cancel. Switching keeps the book, chapter and verse. An absent verse opens the chapter start with a notice. Each language remembers its last successful edition for citation jumps. Recent reading and history restore the saved edition and position. Legacy entries follow the current language preference. Memory is session-only if device storage fails.
 - **Voice Fuzzy Book Search**: Explicit **语音搜书** trigger in the book-list header supporting Chinese/Japanese book names, common abbreviations, numbered volumes, and conservative fuzzy matching.
 - **Bilingual Prefetch & Caching**: Fetches both `zh-CN` and `ja` in parallel and caches recent dates, catalogs, and chapters in memory so switching languages avoids redundant network requests.
 - **Customizable Viewport & Action Menus**: Both action menus include **视窗设置** (interactively adjust reading height and vertical position with a live green preview frame, automatic repagination, and persistence) plus a bottom **退出 Agent** button (`wx.exitMiniProgram` with `window.close` fallback).
@@ -44,25 +45,31 @@ npm ci
 
 ### 1. Deploy Cloudflare Worker (KV + R2 + D1)
 
-Copy `wrangler.production.example.jsonc` to `wrangler.local.production.jsonc` and fill in your Cloudflare KV (`SCRIPTURE_KV`), R2 (`BIBLE_BUCKET`), and D1 (`BIBLE_DB`) bindings, then upload the generated data and deploy:
+Copy `wrangler.production.example.jsonc` to `wrangler.local.production.jsonc` and configure KV, R2 and D1. For the first daily scripture deployment, run `npm run kv:import:remote`.
+
+**Upgrade a single-edition database**. Back up D1 and test on a copy. Skip the initial import for a populated database. To bootstrap an empty database from legacy files, first run `npm run bible:upload` and `npm run bible:import:remote`. Next run the following commands in order. The new tables preserve the original edition IDs and language defaults. The old tables and R2 shards stay intact.
 
 ```powershell
-# Import daily scripture KV data
-npm run kv:import:remote
-
-# Upload Bible shards to R2 and import index into D1
-npm run bible:upload
-npm run bible:import:remote
-
-# Deploy Worker
-npm run cloud:deploy
+npm run bible:schema:remote
+npm run bible:upgrade:remote
 ```
+
+**Add one edition**. Prepare a separate directory using the [data protocol](DATA_AGENT.md#adding-an-edition) and replace example below with its name. A new database using only the new format needs just `npm run bible:schema:remote` once before the first import. Set `is_default` to true for the first edition of each language and false for additional editions. Validate locally and upload all shards successfully before executing the SQL.
+
+```powershell
+npm run bible:prepare-edition -- data/editions/example
+npm run bible:upload -- --manifest data/editions/example/upload-manifest.json
+npx wrangler d1 execute rokid-bible-library --remote --config wrangler.local.production.jsonc --file data/editions/example/import-v2.sql
+```
+
+**Release and rollback**. Check each edition's book, chapter and verse counts and verify that `PRAGMA foreign_key_check` returns no rows. Run `npm run cloud:check` and `npm run cloud:deploy`. Verify old and new URLs before installing the new Agent. Later additions need only a data import and reopening the picker. To roll back the upgrade, restore the previous Worker and AIX with the original tables and shards intact. Older clients omitting `edition` continue to receive the language default.
 
 Worker endpoints:
 - `GET /?date=YYYY-MM-DD&lang=ja|zh-CN` — Daily scripture record
-- `GET /bible/books?lang=zh-CN|ja[&book=<id|name>]` — Book catalog / chapter counts
-- `GET /bible/chapter?book=<id|name>&chapter=<n>[&lang=zh-CN|ja][&verse=<v>]` — Full chapter JSON
-- `GET /bible/read?book=<id|name>&chapter=<n>[&lang=zh-CN|ja][&verse=<v>]` — Full chapter HTML reader
+- `GET /bible/editions[?lang=zh-CN|ja]` — Published editions and language defaults
+- `GET /bible/books?lang=zh-CN|ja[&edition=<id>][&book=<id|name>]` — Book catalog / chapter counts
+- `GET /bible/chapter?book=<id|name>&chapter=<n>[&lang=zh-CN|ja][&edition=<id>][&verse=<v>]` — Full chapter JSON
+- `GET /bible/read?book=<id|name>&chapter=<n>[&lang=zh-CN|ja][&edition=<id>][&verse=<v>]` — Full chapter HTML reader
 
 ### 2. Build & Import Rokid Agent (`.aix`)
 

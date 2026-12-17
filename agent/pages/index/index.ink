@@ -34,6 +34,7 @@ export default {
     hasCitation: false, citationLabel: '', canAdjustViewport: true, viewportEditing: false,
     viewportHeight: 352, viewportTop: 0, menuStart: 0, menuEnd: 8, canExit: true,
     bookSearchVisible: false, historyVisible: false, searchFocused: false, historyFocused: false, searchText: '',
+    canChooseEdition: false, editionTitle: '', dailyIndex: 1,
     hasRecent: false, languageLabel: '', selectedLanguage: '', languagePersistence: 'session', notice: ''
   },
   startHeadGesture() {
@@ -115,6 +116,7 @@ export default {
   onReaderActivate() { if (this.experience) this.experience.activate(); },
   onChooseCitation() { if (this.experience) this.experience.chooseCitation(); },
   onChooseRecent() { if (this.experience) this.experience.chooseRecent(); },
+  onChooseEdition() { if (this.experience) this.experience.chooseEdition(); },
   onChooseLanguage() { if (this.experience) this.experience.chooseLanguage(); },
   onChooseViewport() { if (this.experience) this.experience.chooseViewport(); },
   onReturnDaily() { if (this.experience) this.experience.returnDaily(); },
@@ -146,9 +148,10 @@ export default {
         line14Pre="{{line14Pre}}" line14Hl="{{line14Hl}}" line14Post="{{line14Post}}"
         line15Pre="{{line15Pre}}" line15Hl="{{line15Hl}}" line15Post="{{line15Post}}"
         line16Pre="{{line16Pre}}" line16Hl="{{line16Hl}}" line16Post="{{line16Post}}"
+        canChooseEdition="{{canChooseEdition}}" editionTitle="{{editionTitle}}" dailyIndex="{{dailyIndex}}"
         choiceIndex="{{choiceIndex}}" hasCitation="{{hasCitation}}" citationLabel="{{citationLabel}}" canAdjustViewport="{{canAdjustViewport}}" viewportEditing="{{viewportEditing}}" menuStart="{{menuStart}}" menuEnd="{{menuEnd}}" canExit="{{canExit}}" hasRecent="{{hasRecent}}" languageLabel="{{languageLabel}}" notice="{{notice}}"
         bookSearchVisible="{{bookSearchVisible}}" historyVisible="{{historyVisible}}" searchFocused="{{searchFocused}}" historyFocused="{{historyFocused}}" searchText="{{searchText}}"
-        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchooserecent="onChooseRecent" bindchooselanguage="onChooseLanguage" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindopenhistory="onOpenHistory" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
+        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchooserecent="onChooseRecent" bindchooseedition="onChooseEdition" bindchooselanguage="onChooseLanguage" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindopenhistory="onOpenHistory" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
     </view>
   </view>
 </page>
