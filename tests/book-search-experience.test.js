@@ -116,3 +116,21 @@ test('opening a chapter from a search result restores the full catalog and recor
   h.experience.handleBack(); await tick();
   assert.equal(h.last().bookCount, 66); assert.equal(h.last().bookId, 1); h.experience.destroy();
 });
+
+test('voice search uses both preferred catalogs and opens the chosen book in the current edition', async () => {
+  const h = harness({
+    preferenceStore: { getItem: k => k.endsWith('.zh-CN') ? 'zh-alt' : k.endsWith('.ja') ? 'ja-alt' : null, setItem() {} },
+    async readBooks(lang, edition) {
+      assert.equal(edition, lang === 'ja' ? 'ja-alt' : 'zh-alt');
+      const result = catalog(lang);
+      result.books[42].name = lang === 'ja' ? '特別版書名' : '自创别名';
+      return { ...result, edition: { edition_id: edition, title: edition } };
+    },
+  });
+  await h.open();
+  h.experience.startBookSearch(); await h.final('特別版書名');
+  assert.equal(h.last().line1, '自创别名');
+  h.experience.activate(); await h.experience.activate();
+  assert.deepEqual(h.chapterReads[0], [43, 1, 'zh-CN', 'zh-alt', 'ja-alt']);
+  h.experience.destroy();
+});

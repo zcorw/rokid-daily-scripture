@@ -25,7 +25,7 @@ function pageHarness() {
   const config = { mode: 'bundled', utcOffsetMinutes: 540, timeZoneLabel: 'JST' };
   const records = { '2026-12-08': { date: '2026-12-08', text: '自作テスト資料。' } };
   const readRecord = async () => records['2026-12-08'];
-  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'activate', 'chooseCitation', 'chooseRecent', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
+  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
     .map((name) => [name, (...args) => calls.push([name, ...args])]));
   experience.canHandleBack = () => false;
   const page = definition(pageSource, {
@@ -268,4 +268,19 @@ test('menu order and focus indices distinguish conditional citation jump, recent
   assert.match(pageSource, /bindchoosecitation="onChooseCitation"/);
   assert.match(pageSource, /bindchooseviewport="onChooseViewport"/);
   assert.match(pageSource, /bindexitagent="onExitAgent"/);
+});
+
+test('the edition row opens the selector separately from the language action', () => {
+  const h = cardHarness('bible-menu');
+  h.instance.chooseEdition();
+  h.instance.activateReader();
+  assert.deepEqual(h.events, ['chooseedition']);
+  const page = pageHarness();
+  page.instance.onLoad();
+  page.calls.length = 0;
+  page.instance.onChooseEdition();
+  assert.deepEqual(page.calls, [['chooseEdition']]);
+  assert.match(pageSource, /bindchooseedition="onChooseEdition"/);
+  assert.match(cardSource, /catchtap="chooseEdition"/);
+  assert.match(cardSource, /mode === 'edition-list'/);
 });

@@ -13,7 +13,8 @@
 - **每日经文与解说**：启动默认展示当天经文（支持配置固定时区，默认 JST / `UTC+09:00`），支持中日文切换。可在启动时指定日期，阅读菜单中不提供日期操作。
 - **最近阅读** 可从每日经文菜单直接打开最后读过的圣经章节，恢复上次页码。视窗或语言变化时，按原文位置或节号定位。没有历史时显示「暂无记录」，点击后仍停留在菜单。续读时按返回键可回到原来的每日经文页。
 - **引用高亮与原文跳转**：每日经文每进入新页自动高亮首处圣经引用；支持通过头动（`shake` 摇头 / `nod` 点头）在本页引用间切换；单击打开菜单后，顶部新增 **跳转原文** 按钮，再次点击直达对应章节与目标节并高亮经文，双击返回原每日经文页。
-- **66 卷圣经全文阅读与观看历史**：每日经文页双击进入按标准顺序排列的 66 卷书卷列表 → 选章 → 全章阅读，正文行内标注节号（`[1]`、`[2]`…），支持同卷跨章翻页、按真实节号切换中日文；书卷列表顶部提供 **历史** 入口，记录最近 10 条（书卷 + 章）阅读历史（同书同章自动合并），再次打开自动续跳到上次阅读页码。
+- **66 卷圣经全文阅读与观看历史**：每日经文页双击进入按标准顺序排列的 66 卷书卷列表 → 选章 → 全章阅读，正文行内标注节号（`[1]`、`[2]`…），支持同卷跨章翻页、按真实节号切换中日文；书卷列表顶部提供 **历史** 入口，记录最近 10 条（译本 + 书卷 + 章）阅读历史（同一译本的同书同章自动合并），再次打开自动续跳到上次阅读页码。
+- **切换译本** 在圣经阅读菜单中选择「译本」，上下滑动、单击确认，返回键取消。列表每次打开时刷新。按书卷、章和节重新定位，目标节不存在时提示并回到章首。中日文分别记住最近成功打开的译本，引用跳转使用该语言的偏好。「最近阅读」和历史恢复记录中的译本及位置，旧记录使用当前语言的偏好。存储不可用时仅在本次会话记忆。
 - **书卷语音模糊搜索**：书卷列表顶部提供显式 **语音搜书** 入口，支持中日文书名、常见简称、卷次编号及保守错字模糊匹配。
 - **中日双语并行预取与缓存**：请求每日经文、书卷目录或章节时并行预取另一语言并缓存在内存中，切换语言直接命中缓存，避免重复请求网络。
 - **自定义视窗范围与操作菜单**：每日经文与圣经阅读的操作菜单均提供 **视窗设置**（交互式调整显示高度与上下位置，带实时绿色框预览，保存后自动重排分页并持久化）以及底部的 **退出 Agent** 按钮（优先调用 `wx.exitMiniProgram`，失败时回退 `window.close`）。
@@ -44,25 +45,31 @@ npm ci
 
 ### 1. 部署 Cloudflare Worker（KV + R2 + D1）
 
-复制 `wrangler.production.example.jsonc` 为 `wrangler.local.production.jsonc`，填入你的 Cloudflare KV（`SCRIPTURE_KV`）、R2（`BIBLE_BUCKET`）和 D1（`BIBLE_DB`）绑定信息，然后上传上述生成数据并部署：
+复制 `wrangler.production.example.jsonc` 为 `wrangler.local.production.jsonc`，配置 KV、R2 和 D1。首次部署每日经文时执行 `npm run kv:import:remote`。
+
+**升级现有单译本库**。先备份 D1，用副本验证迁移。已有数据跳过原始导入。若从空库使用旧格式数据启动，先执行 `npm run bible:upload` 和 `npm run bible:import:remote`。然后依次执行以下命令，新表保留原译本 ID 和默认语言映射，原表和 R2 分片不变。
 
 ```powershell
-# 导入每日经文到 KV
-npm run kv:import:remote
-
-# 上传圣经分片到 R2 并导入 D1 索引
-npm run bible:upload
-npm run bible:import:remote
-
-# 部署 Worker
-npm run cloud:deploy
+npm run bible:schema:remote
+npm run bible:upgrade:remote
 ```
+
+**单独添加译本**。按 [数据协议](DATA_AGENT.md#adding-an-edition) 准备独立目录，将下方 example 替换为实际目录名。全新多译本库仅需先执行一次 `npm run bible:schema:remote`，每种语言第一套译本设置 `is_default` 为 true。后续译本设为 false。先校验数据，再上传分片，上传全部成功后才执行 SQL。
+
+```powershell
+npm run bible:prepare-edition -- data/editions/example
+npm run bible:upload -- --manifest data/editions/example/upload-manifest.json
+npx wrangler d1 execute rokid-bible-library --remote --config wrangler.local.production.jsonc --file data/editions/example/import-v2.sql
+```
+
+**发布与回滚**。核对每个译本的书卷、章节和经节数，并确认 `PRAGMA foreign_key_check` 结果为空。执行 `npm run cloud:check`、`npm run cloud:deploy`，验证新旧链接后再安装新版 Agent。后续添加译本只需导入数据并重开译本列表。升级异常时可回退到原 Worker 和旧版 AIX，保留旧表与旧分片。旧客户端不传 `edition` 时继续读取该语言的默认译本。
 
 Worker 提供的主要接口：
 - `GET /?date=YYYY-MM-DD&lang=ja|zh-CN`：获取指定日期的每日经文
-- `GET /bible/books?lang=zh-CN|ja[&book=<编号|书名>]`：获取书卷目录或章数
-- `GET /bible/chapter?book=<编号|书名>&chapter=<章>[&lang=zh-CN|ja][&verse=<节>]`：获取整章 JSON
-- `GET /bible/read?book=<编号|书名>&chapter=<章>[&lang=zh-CN|ja][&verse=<节>]`：整章 HTML 阅读页
+- `GET /bible/editions[?lang=zh-CN|ja]`：查询已发布的译本和各语言的默认译本
+- `GET /bible/books?lang=zh-CN|ja[&edition=<id>][&book=<编号|书名>]`：获取书卷目录或章数
+- `GET /bible/chapter?book=<编号|书名>&chapter=<章>[&lang=zh-CN|ja][&edition=<id>][&verse=<节>]`：获取整章 JSON
+- `GET /bible/read?book=<编号|书名>&chapter=<章>[&lang=zh-CN|ja][&edition=<id>][&verse=<节>]`：整章 HTML 阅读页
 
 ### 2. 构建并导入 Rokid Agent（`.aix`）
 

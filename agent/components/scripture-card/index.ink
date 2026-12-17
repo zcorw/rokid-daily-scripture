@@ -46,6 +46,9 @@ export default {
     mode: { type: String, value: 'reading' },
     module: { type: String, value: 'daily' },
     listRow: { type: Number, value: -1 },
+    canChooseEdition: { type: Boolean, value: false },
+    editionTitle: { type: String, value: '' },
+    dailyIndex: { type: Number, value: 1 },
     choiceIndex: { type: Number, value: 0 },
     languageLabel: { type: String, value: '' },
     languagePersistence: { type: String, value: 'session' },
@@ -70,6 +73,7 @@ export default {
     },
     chooseCitation() { this.triggerEvent('choosecitation'); },
     chooseRecent() { this.triggerEvent('chooserecent'); },
+    chooseEdition() { this.triggerEvent('chooseedition'); },
     chooseLanguage() { this.triggerEvent('chooselanguage'); },
     chooseViewport() { this.triggerEvent('chooseviewport'); },
     returnDaily() { this.triggerEvent('returndaily'); },
@@ -125,7 +129,7 @@ export default {
       </view>
       <text ink:else class="status">{{statusLabel}}</text>
     </view>
-    <view class="lines" ink:if="{{mode === 'library-list'}}">
+    <view class="lines" ink:if="{{mode === 'library-list' || mode === 'edition-list'}}">
       <text ink:if="{{rowCount > 0}}" class="body-line {{listRow === 0 ? 'selected-line' : ''}}">{{line1}}</text>
       <text ink:if="{{rowCount > 1}}" class="body-line {{listRow === 1 ? 'selected-line' : ''}}">{{line2}}</text>
       <text ink:if="{{rowCount > 2}}" class="body-line {{listRow === 2 ? 'selected-line' : ''}}">{{line3}}</text>
@@ -172,9 +176,13 @@ export default {
         <text class="choice-label">语言</text>
         <text class="choice-language">{{languageLabel}}{{languagePersistence === 'session' ? '（本次）' : ''}} → 切换</text>
       </view>
-      <view ink:if="{{menuStart <= 1 && 1 < menuEnd}}" class="language-choice {{choiceIndex === 1 ? 'focused' : ''}}" catchtap="returnDaily"><text class="choice-label">返回每日经文</text></view>
-      <view ink:if="{{canAdjustViewport && menuStart <= 2 && 2 < menuEnd}}" class="viewport-choice {{choiceIndex === 2 ? 'focused' : ''}}" catchtap="chooseViewport"><text class="choice-label">视窗设置</text></view>
-      <view ink:if="{{canExit && menuStart <= (canAdjustViewport ? 3 : 2) && (canAdjustViewport ? 3 : 2) < menuEnd}}" class="exit-choice {{choiceIndex === (canAdjustViewport ? 3 : 2) ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
+      <view ink:if="{{canChooseEdition && menuStart <= 1 && 1 < menuEnd}}" class="language-choice {{choiceIndex === 1 ? 'focused' : ''}}" catchtap="chooseEdition">
+        <text class="choice-label">译本</text>
+        <text class="choice-language">{{editionTitle}}</text>
+      </view>
+      <view ink:if="{{menuStart <= dailyIndex && dailyIndex < menuEnd}}" class="language-choice {{choiceIndex === dailyIndex ? 'focused' : ''}}" catchtap="returnDaily"><text class="choice-label">返回每日经文</text></view>
+      <view ink:if="{{canAdjustViewport && menuStart <= dailyIndex + 1 && dailyIndex + 1 < menuEnd}}" class="viewport-choice {{choiceIndex === dailyIndex + 1 ? 'focused' : ''}}" catchtap="chooseViewport"><text class="choice-label">视窗设置</text></view>
+      <view ink:if="{{canExit && menuStart <= dailyIndex + (canAdjustViewport ? 2 : 1) && dailyIndex + (canAdjustViewport ? 2 : 1) < menuEnd}}" class="exit-choice {{choiceIndex === dailyIndex + (canAdjustViewport ? 2 : 1) ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
     </view>
     <view class="mode-body" ink:if="{{mode === 'bible-loading'}}">
       <text class="mode-line">正在读取圣经…</text>
