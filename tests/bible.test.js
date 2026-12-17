@@ -73,7 +73,8 @@ function fixture({ mode = 'exact' } = {}) {
   }
   rebuild();
   function lookup(sql, values, list) {
-    const [lang, book, chapter, verse] = values;
+    const [key, book, chapter, verse] = values;
+    const lang = Object.values(state.editions).find((edition) => edition.edition_id === key)?.lang || key;
     if (sql.includes('FROM bible_editions')) return state.editions[lang] || null;
     if (sql.includes('FROM bible_book_aliases')) return ['testbook', ...Object.values(names).map(alias)].includes(book) ? { book_id: 1 } : null;
     if (sql.includes('FROM bible_books')) return list ? (state.books[lang] ? [state.books[lang]] : []) : book === 1 ? state.books[lang] : null;
