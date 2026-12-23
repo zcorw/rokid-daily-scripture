@@ -638,12 +638,17 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       return daily.handleHeadGesture(gesture);
     },
     handleVoiceWakeup(event) {
-      if (disposed || !visible || viewportMode || module !== 'daily') return false;
+      if (disposed || !visible || viewportMode) return false;
       const keyword = typeof event?.keyword === 'string'
         ? event.keyword.trim().toLowerCase()
         : (typeof event?.detail?.keyword === 'string' ? event.detail.keyword.trim().toLowerCase() : '');
       if (keyword && keyword !== 'assistant') return false;
-      return daily.quickSwitchLanguage();
+      if (module === 'daily') return daily.quickSwitchLanguage();
+      if (module === 'bible' && screen === 'chapter' && mode === 'reading' && chapter) {
+        switchBibleText();
+        return true;
+      }
+      return false;
     },
     returnDaily, showBooks, openHistory, startBookSearch, openCitation,
     setLayout(next) { applyLayout(next, true); },

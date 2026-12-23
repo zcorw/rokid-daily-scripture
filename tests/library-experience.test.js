@@ -349,12 +349,42 @@ test('temple long-press (onVoiceWakeup assistant) quickly switches daily languag
   assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
   h.experience.handleBack();
 
-  // Bible module screens do not trigger daily quick switch.
+  // Bible book/chapter lists and menus do not trigger quick switch,
+  // while Bible chapter reading switches language keeping book, chapter, and verse position!
   await h.books();
   assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
   h.experience.activate();
+  assert.equal(h.last().screen, 'chapters');
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
   await h.experience.activate();
   assert.equal(h.last().screen, 'chapter');
-  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
   assert.equal(h.last().selectedLanguage, 'ja');
+  for (let i = 0; i < 3; i++) await h.key('ArrowDown');
+  assert(h.last().pageIndex > 0);
+
+  // Non-assistant wakeword in Bible chapter reading is ignored.
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: '乐奇' }), false);
+  assert.equal(h.last().selectedLanguage, 'ja');
+
+  // Long-press in Bible chapter reading switches ja -> zh-CN keeping book, chapter, and verse position.
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await tick();
+  assert.equal(h.last().screen, 'chapter');
+  assert.equal(h.last().mode, 'reading');
+  assert.equal(h.last().bookId, 1);
+  assert.equal(h.last().chapterNumber, 1);
+  assert.equal(h.last().selectedLanguage, 'zh-CN');
+  assert(h.last().pageIndex > 0, 'preserves verse position in target language');
+
+  // Second long-press in Bible chapter reading switches zh-CN -> ja.
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await tick();
+  assert.equal(h.last().bookId, 1);
+  assert.equal(h.last().chapterNumber, 1);
+  assert.equal(h.last().selectedLanguage, 'ja');
+
+  // Inside bible-menu, long-press does not conflict.
+  h.experience.activate();
+  assert.equal(h.last().mode, 'bible-menu');
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
 });
