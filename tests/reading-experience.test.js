@@ -182,3 +182,50 @@ test('cancel, hide, restart or destroy prevent a late language load from committ
     }
   }
 });
+
+test('quickSwitchLanguage toggles ja and zh-CN directly from daily reading while keeping date and syncing scripture/commentary', async () => {
+  const calls = [];
+  const h = harness({ readRecord: async (date, lang) => { calls.push([date, lang]); return localized(date, lang); } });
+  await h.experience.start({ date: '2026-12-10', section: 'commentary' });
+  assert.equal(h.last().mode, 'reading');
+  assert.equal(h.last().selectedLanguage, 'ja');
+  assert.equal(h.last().selectedDate, '2026-12-10');
+  assert.equal(h.last().selectedSection, 'commentary');
+
+  // Switch ja -> zh-CN directly without entering daily-menu
+  assert.equal(h.experience.quickSwitchLanguage(), true);
+  assert.equal(h.last().mode, 'language-loading');
+  assert.equal(h.experience.quickSwitchLanguage(), false, 'duplicate switch while loading is ignored');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.last().mode, 'reading');
+  assert.equal(h.last().selectedDate, '2026-12-10');
+  assert.equal(h.last().selectedLanguage, 'zh-CN');
+  assert.equal(h.last().selectedSection, 'commentary');
+  assert.match(h.last().line1, /完全自创的中文解说/);
+
+  // Navigate back to scripture and verify scripture also synced to zh-CN
+  while (h.last().pageIndex > 0) h.experience.handleKey('ArrowUp');
+  assert.equal(h.last().selectedSection, 'scripture');
+  assert.match(h.last().line1, /完全自创的中文正文/);
+
+  // Switch zh-CN -> ja directly
+  assert.equal(h.experience.quickSwitchLanguage(), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.last().mode, 'reading');
+  assert.equal(h.last().selectedDate, '2026-12-10');
+  assert.equal(h.last().selectedLanguage, 'ja');
+  assert.equal(h.last().selectedSection, 'scripture');
+  assert.match(h.last().line1, /自作の読み物です/);
+  assert.equal(h.voices.length, 0);
+  assert.deepEqual(calls, [['2026-12-10', 'ja'], ['2026-12-10', 'zh-CN'], ['2026-12-10', 'ja']]);
+
+  // Must not trigger inside daily-menu, hidden, or destroyed states
+  h.experience.activate();
+  assert.equal(h.last().mode, 'daily-menu');
+  assert.equal(h.experience.quickSwitchLanguage(), false);
+  h.experience.cancelSelection();
+  h.experience.hide();
+  assert.equal(h.experience.quickSwitchLanguage(), false);
+  h.experience.destroy();
+  assert.equal(h.experience.quickSwitchLanguage(), false);
+});

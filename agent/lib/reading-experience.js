@@ -108,6 +108,12 @@ export function createReadingExperience({ readRecord, config = {}, onChange,
       ? candidateLanguage : reading.selectedLanguage === 'ja' ? 'zh-CN' : 'ja';
     return switchLanguage(target);
   }
+  function quickSwitchLanguage() {
+    if (disposed || !visible || mode !== 'reading' || reading.phase === 'loading') return false;
+    const target = reading.selectedLanguage === 'ja' ? 'zh-CN' : 'ja';
+    switchLanguage(target);
+    return true;
+  }
   function activate() {
     if (disposed || !visible) return;
     if (mode === 'reading') return openMenu();
@@ -138,7 +144,7 @@ export function createReadingExperience({ readRecord, config = {}, onChange,
       mode = 'reading'; choiceIndex = 0; candidateLanguage = ''; notice = '';
       visible = true; return reader.start(query);
     },
-    activate, chooseCitation, chooseRecent, chooseLanguage, chooseViewport, chooseExit, cancelSelection, switchLanguage, handleHeadGesture,
+    activate, chooseCitation, chooseRecent, chooseLanguage, quickSwitchLanguage, chooseViewport, chooseExit, cancelSelection, switchLanguage, handleHeadGesture,
     setLayout(next) { reader.setLayout(next); },
     handleKey(code) {
       if (disposed || !visible || !['Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) return false;

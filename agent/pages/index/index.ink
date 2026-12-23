@@ -95,6 +95,13 @@ export default {
       if (typeof event?.preventDefault === 'function') event.preventDefault();
     }
   },
+  onVoiceWakeup(event) {
+    if (!this.experience) return;
+    this.refreshLayout();
+    if (this.experience.handleVoiceWakeup(event)) {
+      if (typeof event?.preventDefault === 'function') event.preventDefault();
+    }
+  },
   onKeyUp(event) {
     if (!this.experience) return;
     this.refreshLayout();

@@ -13,7 +13,7 @@ canvas{display:block;background:#000;margin:auto;outline:none}#status{white-spac
 <label>日期参数 <select id="dateMode"><option value="omit">省略（今天）</option><option value="date">指定日期</option><option value="null">空值 null（今天）</option><option value="empty">空字符串（今天）</option></select></label>
 <label>语言参数 <select id="language"><option value="omit">沿用记忆 / 默认</option><option value="ja">日文 ja</option><option value="zh-CN">中文 zh-CN</option></select></label>
 <label>视口 <select id="profile"><option value="glasses">Rokid 眼镜 480×640</option><option value="full">Agent 480×352</option><option value="narrow">Agent 448×352</option><option value="tall">Agent 480×512</option></select></label>
-<button id="open">打开日期</button><button id="up">上滑</button><button id="down">下滑</button><button id="toggle">单击 / 确认</button><button id="back">双击 / 返回书卷</button><button id="prevRef">上个引用</button><button id="nextRef">下个引用（摇头/点头）</button>
+<button id="open">打开日期</button><button id="up">上滑</button><button id="down">下滑</button><button id="toggle">单击 / 确认</button><button id="longPress">长按切语言</button><button id="back">双击 / 返回书卷</button><button id="prevRef">上个引用</button><button id="nextRef">下个引用（摇头/点头）</button>
 <label>语音宿主 <select id="speech"><option value="none">未配置（验证错误提示）</option><option value="mock">模拟识别（不录音）</option></select></label>
 <label>模拟识别文本 <input id="transcript" value="约翰福音"></label></div>
 <div class="surface"><canvas id="canvas" tabindex="0" aria-label="每日经文原生画布"></canvas></div><div id="status">正在加载本地官方运行时…</div>
@@ -44,5 +44,6 @@ async function open(){
 function key(code){const canvas=document.querySelector('#canvas');canvas.focus();canvas.dispatchEvent(new KeyboardEvent('keydown',{code,key:code,bubbles:true,cancelable:true}));canvas.dispatchEvent(new KeyboardEvent('keyup',{code,key:code,bubbles:true,cancelable:true}))}
 document.querySelector('#open').onclick=open;document.querySelector('#profile').onchange=open;document.querySelector('#speech').onchange=open;
 for(const [id,code] of [['#up','ArrowUp'],['#down','ArrowDown'],['#toggle','Enter'],['#back','Backspace'],['#prevRef','ArrowLeft'],['#nextRef','ArrowRight']]){const b=document.querySelector(id);b.onmousedown=(e)=>e.preventDefault();b.onclick=()=>key(code);}
+const lp=document.querySelector('#longPress');lp.onmousedown=(e)=>e.preventDefault();lp.onclick=()=>{if(view&&typeof view.dispatchVoiceWakeup==='function')view.dispatchVoiceWakeup('assistant');};
 open();
 </script></main></body></html>

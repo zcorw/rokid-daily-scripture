@@ -637,6 +637,14 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (disposed || !visible || viewportMode || module !== 'daily') return false;
       return daily.handleHeadGesture(gesture);
     },
+    handleVoiceWakeup(event) {
+      if (disposed || !visible || viewportMode || module !== 'daily') return false;
+      const keyword = typeof event?.keyword === 'string'
+        ? event.keyword.trim().toLowerCase()
+        : (typeof event?.detail?.keyword === 'string' ? event.detail.keyword.trim().toLowerCase() : '');
+      if (keyword && keyword !== 'assistant') return false;
+      return daily.quickSwitchLanguage();
+    },
     returnDaily, showBooks, openHistory, startBookSearch, openCitation,
     setLayout(next) { applyLayout(next, true); },
     setHostViewport(nextHost) {
