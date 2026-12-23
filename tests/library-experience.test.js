@@ -314,3 +314,77 @@ test('recent reading supports retry and ignores late results after back or hide'
     }
   }
 });
+
+test('temple long-press (onVoiceWakeup assistant) quickly switches daily language without conflicting with other screens or controls', async () => {
+  const h = harness({ enableViewport: true, hostViewport: { width: 480, height: 352 } });
+  await h.experience.start({ date: '2026-12-10' });
+  assert.equal(h.last().module, 'daily');
+  assert.equal(h.last().selectedLanguage, 'ja');
+  assert.equal(h.last().selectedDate, '2026-12-10');
+
+  // Non-assistant spoken wakeword is ignored so host assistant is not hijacked.
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: '乐奇' }), false);
+  assert.equal(h.last().selectedLanguage, 'ja');
+
+  // Long-press temple (keyword="assistant") switches ja -> zh-CN directly.
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await tick();
+  assert.equal(h.last().module, 'daily');
+  assert.equal(h.last().mode, 'reading');
+  assert.equal(h.last().selectedDate, '2026-12-10');
+  assert.equal(h.last().selectedLanguage, 'zh-CN');
+
+  // Second long-press switches zh-CN -> ja directly.
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await tick();
+  assert.equal(h.last().selectedDate, '2026-12-10');
+  assert.equal(h.last().selectedLanguage, 'ja');
+
+  // Existing controls still work: Enter opens daily-menu, and long-press inside menu does not conflict.
+  h.experience.handleKey('Enter');
+  assert.equal(h.last().mode, 'daily-menu');
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
+  h.experience.chooseViewport();
+  assert.equal(h.last().mode, 'viewport-height');
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
+  h.experience.handleBack();
+
+  // Bible book/chapter lists and menus do not trigger quick switch,
+  // while Bible chapter reading switches language keeping book, chapter, and verse position!
+  await h.books();
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
+  h.experience.activate();
+  assert.equal(h.last().screen, 'chapters');
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
+  await h.experience.activate();
+  assert.equal(h.last().screen, 'chapter');
+  assert.equal(h.last().selectedLanguage, 'ja');
+  for (let i = 0; i < 3; i++) await h.key('ArrowDown');
+  assert(h.last().pageIndex > 0);
+
+  // Non-assistant wakeword in Bible chapter reading is ignored.
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: '乐奇' }), false);
+  assert.equal(h.last().selectedLanguage, 'ja');
+
+  // Long-press in Bible chapter reading switches ja -> zh-CN keeping book, chapter, and verse position.
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await tick();
+  assert.equal(h.last().screen, 'chapter');
+  assert.equal(h.last().mode, 'reading');
+  assert.equal(h.last().bookId, 1);
+  assert.equal(h.last().chapterNumber, 1);
+  assert.equal(h.last().selectedLanguage, 'zh-CN');
+  assert(h.last().pageIndex > 0, 'preserves verse position in target language');
+
+  // Second long-press in Bible chapter reading switches zh-CN -> ja.
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await tick();
+  assert.equal(h.last().bookId, 1);
+  assert.equal(h.last().chapterNumber, 1);
+  assert.equal(h.last().selectedLanguage, 'ja');
+
+  // Inside bible-menu, long-press does not conflict.
+  h.experience.activate();
+  assert.equal(h.last().mode, 'bible-menu');
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
+});

@@ -25,7 +25,7 @@ function pageHarness() {
   const config = { mode: 'bundled', utcOffsetMinutes: 540, timeZoneLabel: 'JST' };
   const records = { '2026-12-08': { date: '2026-12-08', text: '自作テスト資料。' } };
   const readRecord = async () => records['2026-12-08'];
-  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
+  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'handleVoiceWakeup', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
     .map((name) => [name, (...args) => calls.push([name, ...args])]));
   experience.canHandleBack = () => false;
   const page = definition(pageSource, {
@@ -162,6 +162,23 @@ test('Page enables world awareness on load/show, disables on hide/unload, and fo
     ['enable', 'normal'],
     ['disable'],
   ]);
+});
+
+test('Page forwards temple long-press onVoiceWakeup and prevents default only when handled', () => {
+  const h = pageHarness();
+  h.experience.handleVoiceWakeup = (ev) => { h.calls.push(['handleVoiceWakeup', ev?.keyword || '']); return ev?.keyword === 'assistant'; };
+  h.instance.onLoad(null);
+  h.calls.length = 0;
+  let prevented = 0;
+  h.instance.onVoiceWakeup({ keyword: 'assistant', preventDefault() { prevented++; } });
+  h.instance.onVoiceWakeup({ keyword: '乐奇', preventDefault() { prevented++; } });
+  assert.equal(prevented, 1);
+  assert.deepEqual(h.calls, [['handleVoiceWakeup', 'assistant'], ['handleVoiceWakeup', '乐奇']]);
+  h.instance.onUnload();
+  h.calls.length = 0;
+  h.instance.onVoiceWakeup({ keyword: 'assistant', preventDefault() { prevented++; } });
+  assert.equal(prevented, 1);
+  assert.deepEqual(h.calls, []);
 });
 
 test('Backspace cancels host return before internal navigation, but root returns to host', () => {
