@@ -12,7 +12,7 @@ export function getHostViewport(viewport = typeof window !== 'undefined' ? windo
 
 export function layoutForViewport(width, height) {
   return {
-    columns: Math.max(1, Math.min(60, Math.floor((width - 40) / 20))),
+    columns: Math.max(1, Math.min(60, Math.floor((width - 40) / 20) - 1)),
     lines: Math.max(1, Math.min(MAX_READER_LINES, Math.floor((height - 64) / 28))),
   };
 }

@@ -276,6 +276,7 @@ export default {
   font-size: 20px;
   line-height: 28px;
   white-space: pre;
+  overflow: hidden;
 }
 .body-line-row {
   display: flex;
@@ -284,6 +285,7 @@ export default {
   height: 28px;
   flex-shrink: 0;
   width: 100%;
+  overflow: hidden;
 }
 .body-seg {
   font-size: 20px;

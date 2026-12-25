@@ -136,7 +136,12 @@ function segments(value) {
 }
 
 function wide(point) {
-  return inRange(point, 0x1100, 0x115f) || point === 0x2329 || point === 0x232a
+  return inRange(point, 0x1100, 0x115f)
+    || point === 0x00b0 || point === 0x00b7 || point === 0x00d7 || point === 0x00f7
+    || inRange(point, 0x2013, 0x2015) || inRange(point, 0x2018, 0x201f)
+    || point === 0x2025 || point === 0x2026 || point === 0x203b
+    || inRange(point, 0x2190, 0x2199)
+    || point === 0x2329 || point === 0x232a
     || inRange(point, 0x2e80, 0xa4cf) || inRange(point, 0xac00, 0xd7a3)
     || inRange(point, 0xf900, 0xfaff) || inRange(point, 0xfe10, 0xfe19)
     || inRange(point, 0xfe30, 0xfe6f) || inRange(point, 0xff01, 0xff60)
