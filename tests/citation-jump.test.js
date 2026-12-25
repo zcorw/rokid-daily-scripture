@@ -87,21 +87,28 @@ test('entering a new daily page highlights the first citation and head gestures 
   assert.equal(highlightedText(h.last()), '诗15:1');
   assert.match(h.last().dateLabel, /引1\/3/);
 
-  // AIUI shake cycles to second citation
-  assert.equal(h.experience.handleHeadGesture('shake'), true);
+  // Right head turn cycles to second citation
+  assert.equal(h.experience.handleHeadDirection('right'), true);
   assert.equal(h.last().citationIndex, 1);
   assert.equal(h.last().citationLabel, '约3:16');
   assert.equal(highlightedText(h.last()), '约3:16');
 
-  // AIUI nod cycles to third citation, then wraps to first
-  assert.equal(h.experience.handleHeadGesture('nod'), true);
+  // Vertical directions and legacy shake/nod are ignored in lr head-control mode
+  assert.equal(h.experience.handleHeadDirection('up'), false);
+  assert.equal(h.experience.handleHeadDirection('down'), false);
+  assert.equal(h.experience.handleHeadDirection('shake'), false);
+  assert.equal(h.experience.handleHeadDirection('nod'), false);
+  assert.equal(h.last().citationIndex, 1);
+
+  // Right head turn cycles to third citation, then wraps to first
+  assert.equal(h.experience.handleHeadDirection('right'), true);
   assert.equal(h.last().citationIndex, 2);
   assert.equal(h.last().citationLabel, '罗8:10');
-  assert.equal(h.experience.handleHeadGesture('shake'), true);
+  assert.equal(h.experience.handleHeadDirection('right'), true);
   assert.equal(h.last().citationIndex, 0);
 
-  // Left gesture / ArrowLeft steps backward
-  assert.equal(h.experience.handleHeadGesture('left'), true);
+  // Left head turn steps backward
+  assert.equal(h.experience.handleHeadDirection('left'), true);
   assert.equal(h.last().citationIndex, 2);
 
   // Turning to next page (no citations) clears highlight; turning back resets to first citation
@@ -117,10 +124,10 @@ test('entering a new daily page highlights the first citation and head gestures 
 test('daily menu puts 跳转原文 first, jumps to the cited verse page with highlight, preserves across language switch, and Back returns to daily', async () => {
   const h = harness();
   await h.experience.start();
-  // Move to commentary page (3 citations) and select 约3:16 via shake
+  // Move to commentary page (3 citations) and select 约3:16 via right head turn
   h.experience.handleKey('ArrowDown');
   h.experience.handleKey('ArrowDown');
-  h.experience.handleHeadGesture('shake');
+  h.experience.handleHeadDirection('right');
   assert.equal(h.last().citationLabel, '约3:16');
 
   // Single tap opens menu with 跳转原文 at choiceIndex 0
@@ -128,8 +135,8 @@ test('daily menu puts 跳转原文 first, jumps to the cited verse page with hig
   assert.equal(h.last().mode, 'daily-menu');
   assert.equal(h.last().hasCitation, true);
   assert.equal(h.last().choiceIndex, 0);
-  // Head gesture while menu is open does nothing
-  assert.equal(h.experience.handleHeadGesture('shake'), false);
+  // Head direction while menu is open does nothing
+  assert.equal(h.experience.handleHeadDirection('right'), false);
 
   // Second tap activates 跳转原文 -> opens John 3 at verse 16 page and highlights verse 16
   await h.experience.activate();
