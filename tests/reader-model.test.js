@@ -198,3 +198,21 @@ test("an oversized indivisible fallback cluster fails instead of looping or disc
     assert.throws(() => buildReadingPages(source, { columns: 1 }), /grapheme exceeds/);
   } finally { Intl.Segmenter = original; }
 });
+
+test("East Asian wide punctuation (ellipsis, dashes, curly quotes, middle dot) counts as fullwidth to prevent line overflow", () => {
+  // Regression for CJK font rendering of …… / —— / “” / · exceeding container width and overlapping line 2.
+  const samples = [
+    "あいうえおかきくけこさしすせそたちつてと，……なにぬねの。",
+    "“中文弯引号测试”——加上破折号与间隔号·看看单行会不会超出列宽。",
+  ];
+  for (const text of samples) {
+    const source = record({ scripture: { text, reference: "架空 1:1" } });
+    const pages = buildReadingPages(source, { columns: 21, lines: 10 }).filter((p) => p.sectionKey === "scripture");
+    assert.equal(pages.map((p) => p.text).join(""), text, "no character lost");
+    for (const page of pages) {
+      for (const line of page.lines) {
+        assert(Array.from(line).length <= 21, `line exceeded 21 fullwidth chars (${Array.from(line).length}): ${line}`);
+      }
+    }
+  }
+});

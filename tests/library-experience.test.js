@@ -191,13 +191,13 @@ test('failed and cancelled chapter requests cannot pollute reading history', asy
 });
 test('Bible reflow preserves the current source offset and clears slots outside the new layout', async () => {
   const h = harness(); await h.experience.start(); await h.open(); await h.key('ArrowDown');
-  const source = chapter(1, 1), oldPages = buildDisplayBiblePages(source, { columns: 22, lines: 10 }).pages;
+  const source = chapter(1, 1), oldPages = buildDisplayBiblePages(source, { columns: 21, lines: 10 }).pages;
   const offset = oldPages[h.last().pageIndex].start_utf16;
   h.experience.setLayout({ columns: 18, lines: 8 });
   const pages = buildDisplayBiblePages(source, { columns: 18, lines: 8 }).pages, current = pages[h.last().pageIndex];
   assert(current.start_utf16 <= offset && offset < current.end_utf16);
   assert.equal(h.last().rowCount, 8); for (let i = 9; i <= 16; i++) assert.equal(h.last()[`line${i}`], '');
-  h.experience.setLayout({ columns: 22, lines: 10 });
+  h.experience.setLayout({ columns: 21, lines: 10 });
   assert.equal(h.last().pageIndex, 1, 'round-trip layout keeps the original position');
 });
 

@@ -9,11 +9,11 @@ const record = (date = '2026-12-09') => ({ schema_version: 1, date, language: 'j
   commentary: { paragraphs: [{ text: '自创的第一段解说。'.repeat(70) }, { text: '这是自创的第二段解说。'.repeat(100) }] } });
 
 test('Agent uses the host viewport with a full-size fallback, rather than a Widget card', () => {
-  assert.deepEqual(getAgentLayout(), { columns: 22, lines: 10 });
-  assert.deepEqual(getAgentLayout({ innerWidth: 448, innerHeight: 352 }), { columns: 20, lines: 10 });
-  assert.deepEqual(getAgentLayout({ innerWidth: 480, innerHeight: 512 }), { columns: 22, lines: 16 });
-  assert.deepEqual(getAgentLayout({ innerWidth: NaN, innerHeight: 0 }), { columns: 22, lines: 10 });
-  assert.deepEqual(getAgentLayout({ get innerWidth() { throw Error('host unavailable'); } }), { columns: 22, lines: 10 });
+  assert.deepEqual(getAgentLayout(), { columns: 21, lines: 10 });
+  assert.deepEqual(getAgentLayout({ innerWidth: 448, innerHeight: 352 }), { columns: 19, lines: 10 });
+  assert.deepEqual(getAgentLayout({ innerWidth: 480, innerHeight: 512 }), { columns: 21, lines: 16 });
+  assert.deepEqual(getAgentLayout({ innerWidth: NaN, innerHeight: 0 }), { columns: 21, lines: 10 });
+  assert.deepEqual(getAgentLayout({ get innerWidth() { throw Error('host unavailable'); } }), { columns: 21, lines: 10 });
 });
 test('all 16 static slots are assigned, including empty slots after a shorter page', () => {
   const fields = lineFields(['自创一行', '']);
