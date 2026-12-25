@@ -6,7 +6,8 @@ import { getAgentLayout, getHostViewport, highlightLineFields, layoutForViewport
 import { createReadingHistory } from './reading-history.js';
 import { createVoiceDateInput } from './voice-date-input.js';
 import { searchBooks } from './book-search.js';
-import { createViewportSettings, HEIGHT_STEP, resolveViewportBox, TOP_STEP } from './viewport-settings.js';
+import { createViewportSettings, resolveViewportBox } from './viewport-settings.js';
+import { createViewportEditor, pageIndexForOffset } from './ink-pager.js';
 
 const editionKey = (language) => 'rokid-daily-scripture.bible.edition.' + language;
 const otherLanguage = (language) => language === 'ja' ? 'zh-CN' : 'ja';
@@ -30,7 +31,22 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
   const viewportSettings = createViewportSettings({ preferenceStore });
   let effectiveBox = hasViewport ? viewportSettings.resolve(host.height) : resolveViewportBox(host.height, { height: null, top: 0 });
   let currentLayout = layout || layoutForViewport(host.width, effectiveBox.height);
-  let viewportMode = null, viewportOrigin = 'daily', viewportDraft = { height: effectiveBox.height, top: effectiveBox.top }, viewportSaved = null;
+  let viewportOrigin = 'daily';
+  const viewportEditor = createViewportEditor({
+    settings: viewportSettings,
+    hostViewport: host,
+    onChange(snap) { emitViewport(snap); },
+    onDone() {
+      const origin = viewportOrigin;
+      effectiveBox = viewportSettings.resolve(host.height);
+      const nextLayout = layoutForViewport(host.width, effectiveBox.height);
+      applyLayout(nextLayout, false);
+      module = origin;
+      if (!visible || disposed) return;
+      if (origin === 'daily') daily.show();
+      else emit();
+    },
+  });
   let module = 'daily', screen = 'books', mode = 'library-list';
   let visible = true, disposed = false, generation = 0, timer = null;
   let dailyState = {}, lang = config.defaultLanguage || 'ja';
@@ -79,7 +95,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     onExit: hasExit ? () => requestExit() : undefined,
     onChange(state) {
       dailyState = state;
-      if (module === 'daily' && !viewportMode && visible && !disposed) {
+      if (module === 'daily' && !viewportEditor.isActive() && visible && !disposed) {
         const bounds = menuWindow(state.menuTotal, state.choiceIndex || 0, effectiveBox.height);
         onChange({ ...state, module: 'daily', bookSearchVisible: false, historyVisible: false,
           searchFocused: false, historyFocused: false, searchText: '', canAdjustViewport: hasViewport, canExit: hasExit,
@@ -91,26 +107,17 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
   function clearTimer() { if (timer !== null) { clearTimeoutFn(timer); timer = null; } }
   function active(token) { return !disposed && visible && module === 'bible' && token === generation; }
   function currentBook() { return books[bookIndex]; }
-  function emitViewport() {
-    if (!visible || disposed || !viewportMode) return;
-    const draftBox = resolveViewportBox(host.height, viewportDraft);
-    const draftLayout = layoutForViewport(host.width, draftBox.height);
-    const isHeight = viewportMode === 'viewport-height';
-    const title = isHeight ? '视窗高度' : '视窗位置';
-    const section = isHeight
-      ? `${draftBox.height}px · ${draftLayout.lines}行`
-      : (draftBox.maxTop > 0 ? `距顶 ${draftBox.top}/${draftBox.maxTop}px` : '已满屏');
-    const guide = isHeight
-      ? ['上/下滑：增减高度（每步1行）', '单击：下一步调位置', '双击：取消并恢复']
-      : [draftBox.maxTop > 0 ? '上/下滑：上下移动视窗' : '当前已满屏，无需移动位置', '单击：保存并生效', '双击：返回调高度'];
-    onChange({ module: viewportOrigin, mode: viewportMode, screen, dateLabel: title, sectionLabel: section,
+  function emitViewport(snap = viewportEditor.getSnapshot()) {
+    if (!visible || disposed || !snap.active) return;
+    onChange({ module: viewportOrigin, mode: snap.mode === 'height' ? 'viewport-height' : 'viewport-position', screen,
+      dateLabel: snap.title, sectionLabel: snap.sectionLabel,
       selectedLanguage: lang, languageLabel: languageLabel(lang), languagePersistence: persistence,
-      ...lineFields(guide), ...highlightLineFields(), rowCount: draftLayout.lines,
+      ...lineFields(snap.guideLines), ...highlightLineFields(), rowCount: snap.layout.lines,
       listRow: -1, choiceIndex: 0, notice: '', statusLabel: '',
       hasCitation: false, citationLabel: '', canAdjustViewport: hasViewport, canExit: hasExit,
       bookSearchVisible: false, historyVisible: false, searchFocused: false, historyFocused: false, searchText: '',
-      viewportHeight: draftBox.height, viewportTop: draftBox.top, viewportEditing: true,
-      viewportMaxTop: draftBox.maxTop, viewportMinHeight: draftBox.minHeight, hostHeight: draftBox.hostHeight,
+      viewportHeight: snap.viewportHeight, viewportTop: snap.viewportTop, viewportEditing: true,
+      viewportMaxTop: snap.viewportMaxTop, viewportMinHeight: snap.viewportMinHeight, hostHeight: snap.hostHeight,
       menuStart: 0, menuEnd: 8, marker: 'RDS-AGENT-20261212-K' });
   }
   function openViewportSettings(origin = module) {
@@ -119,31 +126,8 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     viewportOrigin = origin;
     if (origin === 'daily') daily.hide();
     else if (mode === 'bible-menu') mode = 'reading';
-    viewportSaved = viewportSettings.get();
     effectiveBox = viewportSettings.resolve(host.height);
-    viewportDraft = { height: effectiveBox.height, top: effectiveBox.top };
-    viewportMode = 'viewport-height';
-    emitViewport();
-  }
-  function closeViewportSettings(saveChanges) {
-    if (!viewportMode) return;
-    const origin = viewportOrigin;
-    if (saveChanges) {
-      viewportSettings.save(viewportDraft, host.height);
-    } else if (viewportSaved) {
-      viewportSettings.save(viewportSaved, host.height);
-    }
-    viewportMode = null; viewportSaved = null;
-    effectiveBox = viewportSettings.resolve(host.height);
-    const nextLayout = layoutForViewport(host.width, effectiveBox.height);
-    applyLayout(nextLayout, false);
-    if (origin === 'daily') {
-      module = 'daily';
-      daily.show();
-    } else {
-      module = 'bible';
-      emit();
-    }
+    viewportEditor.open(host);
   }
   function recordCurrentChapter() {
     if (!chapter || !chapterDisplay || !pages.length) return;
@@ -170,7 +154,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
         reflowOffset = offset;
         const nextDisplay = buildDisplayBiblePages(chapter, next);
         const nextPages = nextDisplay.pages;
-        pageIndex = Math.max(0, nextPages.findIndex((page) => page.end_utf16 > offset));
+        pageIndex = pageIndexForOffset(nextPages, offset);
         chapterDisplay = nextDisplay;
         pages = nextPages;
       }
@@ -178,13 +162,13 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (module === 'bible' && chapter && screen === 'chapter') recordCurrentChapter();
       daily.setLayout(next);
     }
-    if (shouldEmit && !viewportMode) {
+    if (shouldEmit && !viewportEditor.isActive()) {
       if (module === 'bible') emit();
       else if (dailyState.phase) daily.show();
     }
   }
   function emit() {
-    if (!visible || disposed || module !== 'bible' || viewportMode) return;
+    if (!visible || disposed || module !== 'bible' || viewportEditor.isActive()) return;
     const book = currentBook();
     const historyEntries = history.list();
     let title = '圣经书卷', section = languageLabel(lang), lines = [], selectedRow = -1;
@@ -471,7 +455,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     mode = 'reading'; notice = ''; retry = null; emit();
   }
   async function chooseEdition() {
-    if (!canChooseEdition || !visible || disposed || viewportMode || module !== 'bible'
+    if (!canChooseEdition || !visible || disposed || viewportEditor.isActive() || module !== 'bible'
       || (mode !== 'bible-menu' && !(choosingEdition && mode === 'bible-error'))) return;
     const token = ++generation;
     clearTimer(); choosingEdition = true; mode = 'bible-loading'; notice = ''; retry = null; emit();
@@ -511,8 +495,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
   function openMenu() { mode = 'bible-menu'; choiceIndex = 0; notice = ''; emit(); armMenuTimer(); }
   function activate() {
     if (disposed || !visible) return;
-    if (viewportMode === 'viewport-height') { viewportMode = 'viewport-position'; emitViewport(); return; }
-    if (viewportMode === 'viewport-position') { closeViewportSettings(true); return; }
+    if (viewportEditor.isActive()) { viewportEditor.confirm(); return; }
     if (module === 'daily') return daily.activate();
     if (mode === 'book-search-listening') { try { return searchVoice?.stop(); } catch { return; } }
     if (mode === 'book-search-loading') return;
@@ -547,20 +530,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     openMenu();
   }
   function navigate(delta) {
-    if (viewportMode === 'viewport-height') {
-      // ArrowUp (delta < 0) increases height; ArrowDown (delta > 0) decreases height.
-      const step = delta < 0 ? HEIGHT_STEP : -HEIGHT_STEP;
-      const box = resolveViewportBox(host.height, { height: viewportDraft.height + step, top: viewportDraft.top });
-      viewportDraft = { height: box.height, top: box.top };
-      emitViewport(); return;
-    }
-    if (viewportMode === 'viewport-position') {
-      // ArrowUp (delta < 0) moves viewport up; ArrowDown (delta > 0) moves viewport down.
-      const step = delta < 0 ? -TOP_STEP : TOP_STEP;
-      const box = resolveViewportBox(host.height, { height: viewportDraft.height, top: viewportDraft.top + step });
-      viewportDraft = { height: box.height, top: box.top };
-      emitViewport(); return;
-    }
+    if (viewportEditor.isActive()) { viewportEditor.step(delta); return; }
     if (mode.startsWith('book-search-')) return;
     if (mode === 'bible-loading') return;
     if (mode === 'edition-list') {
@@ -610,35 +580,36 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     start(query) {
       if (disposed) return;
       generation++; clearTimer(); cancelBookVoice(); searchActive = false; cameFromDaily = false; highlightedVerses = new Set();
-      choosingEdition = false; viewportMode = null; viewportSaved = null;
+      choosingEdition = false;
+      if (viewportEditor.isActive()) viewportEditor.cancel();
       effectiveBox = hasViewport ? viewportSettings.resolve(host.height) : resolveViewportBox(host.height, { height: null, top: 0 });
       module = 'daily'; visible = true;
       return daily.start(query);
     },
     activate, chooseEdition,
-    chooseCitation() { if (!viewportMode && module === 'daily') return daily.chooseCitation(); },
-    chooseRecent() { if (!viewportMode && module === 'daily') return daily.chooseRecent(); },
+    chooseCitation() { if (!viewportEditor.isActive() && module === 'daily') return daily.chooseCitation(); },
+    chooseRecent() { if (!viewportEditor.isActive() && module === 'daily') return daily.chooseRecent(); },
     chooseLanguage() {
-      if (viewportMode) return;
+      if (viewportEditor.isActive()) return;
       if (module === 'daily') return daily.chooseLanguage();
       if (mode === 'bible-menu') return switchBibleText();
     },
     chooseViewport() {
-      if (viewportMode || !hasViewport) return;
+      if (viewportEditor.isActive() || !hasViewport) return;
       if (module === 'daily') return daily.chooseViewport();
       if (mode === 'bible-menu') return openViewportSettings('bible');
     },
     chooseExit() {
-      if (viewportMode) return;
+      if (viewportEditor.isActive()) return;
       if (module === 'daily') return daily.chooseExit();
       if (mode === 'bible-menu') return requestExit();
     },
     handleHeadDirection(direction) {
-      if (disposed || !visible || viewportMode || module !== 'daily') return false;
+      if (disposed || !visible || viewportEditor.isActive() || module !== 'daily') return false;
       return daily.handleHeadDirection(direction);
     },
     handleVoiceWakeup(event) {
-      if (disposed || !visible || viewportMode) return false;
+      if (disposed || !visible || viewportEditor.isActive()) return false;
       const keyword = typeof event?.keyword === 'string'
         ? event.keyword.trim().toLowerCase()
         : (typeof event?.detail?.keyword === 'string' ? event.detail.keyword.trim().toLowerCase() : '');
@@ -658,15 +629,14 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (w === host.width && h === host.height) return;
       host = { width: w, height: h };
       effectiveBox = hasViewport ? viewportSettings.resolve(h) : resolveViewportBox(h, { height: null, top: 0 });
-      if (viewportMode) { emitViewport(); return; }
+      if (viewportEditor.isActive()) { viewportEditor.setHostViewport(host); return; }
       applyLayout(layoutForViewport(w, effectiveBox.height), true);
     },
-    canHandleBack() { return !disposed && visible && (Boolean(viewportMode) || !(module === 'bible' && screen === 'books' && !searchActive)); },
+    canHandleBack() { return !disposed && visible && (viewportEditor.isActive() || !(module === 'bible' && screen === 'books' && !searchActive)); },
     handleBack() {
       if (disposed || !visible) return false;
       if (choosingEdition) { cancelEdition(); return true; }
-      if (viewportMode === 'viewport-position') { viewportMode = 'viewport-height'; emitViewport(); return true; }
-      if (viewportMode === 'viewport-height') { closeViewportSettings(false); return true; }
+      if (viewportEditor.isActive()) { viewportEditor.back(); return true; }
       if (module === 'bible' && screen === 'books' && !searchActive) return false; // Root returns to the host.
       if (module === 'bible' && cameFromDaily) { returnDaily(); return true; }
       showBooks(); return true;
@@ -674,10 +644,8 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     handleKey(code) {
       if (disposed || !visible) return false;
       if (code === 'Backspace') return this.handleBack();
-      if (viewportMode) {
-        if (code === 'Enter') { activate(); return true; }
-        if (code === 'ArrowUp' || code === 'ArrowDown') { navigate(code === 'ArrowUp' ? -1 : 1); return true; }
-        return false;
+      if (viewportEditor.isActive()) {
+        return viewportEditor.handleKey(code);
       }
       if (module === 'daily') return daily.handleKey(code);
       if (code === 'Enter') { activate(); return true; }
@@ -687,9 +655,8 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     hide() {
       if (disposed) return;
       visible = false; generation++; clearTimer(); cancelBookVoice(); daily.hide();
-      if (viewportMode) {
-        if (viewportSaved) viewportSettings.save(viewportSaved, host.height);
-        viewportMode = null; viewportSaved = null;
+      if (viewportEditor.isActive()) {
+        viewportEditor.cancel();
         effectiveBox = viewportSettings.resolve(host.height);
         module = viewportOrigin;
       }

@@ -2,6 +2,7 @@ import { buildReadingPages, getLocalDate, isIsoDate, shiftDate } from './reader-
 import { isSupportedLanguage, languageLabel, ReaderError } from './data-source.js';
 import { highlightLineFields, lineFields } from './agent-layout.js';
 import { citationsForDailyPage } from './bible-citation.js';
+import { createReflowAnchor, resolveReflowAnchor } from './ink-pager.js';
 
 const PREFERENCE_KEY = 'rokid-daily-scripture.language';
 
@@ -172,23 +173,9 @@ export function createReaderSession({ readRecord, onChange, config = {}, now = (
     cancelConfirmation() { generation++; },
     setLayout(next) {
       if (disposed || (next.columns === layout.columns && next.lines === layout.lines)) return;
-      const page = pages[index];
-      let offset = 0;
-      for (let i = 0; i < index; i++) {
-        if (pages[i].sectionKey === page.sectionKey && pages[i].paragraphIndex === page.paragraphIndex) offset += pages[i].text.length;
-      }
-      if (!reflowAnchor && page) reflowAnchor = { sectionKey: page.sectionKey, paragraphIndex: page.paragraphIndex, offset };
-      const anchor = reflowAnchor;
+      if (!reflowAnchor && pages[index]) reflowAnchor = createReflowAnchor(pages, index);
       const nextPages = retainedRecord ? buildReadingPages(retainedRecord, next) : [];
-      let consumed = 0, nextIndex = 0;
-      if (anchor) {
-        for (let i = 0; i < nextPages.length; i++) {
-          if (nextPages[i].sectionKey !== anchor.sectionKey || nextPages[i].paragraphIndex !== anchor.paragraphIndex) continue;
-          nextIndex = i;
-          if (consumed + nextPages[i].text.length > anchor.offset) break;
-          consumed += nextPages[i].text.length;
-        }
-      }
+      const nextIndex = resolveReflowAnchor(nextPages, reflowAnchor);
       layout = next; pages = nextPages; index = nextIndex; syncCitations(); emit();
     },
     stepDate(delta) {
