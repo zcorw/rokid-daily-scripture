@@ -1,4 +1,11 @@
-import { wrap } from './reader-model.js';
+import {
+  buildAnnotatedPages,
+  isValidUtf16Range,
+  pageIndexForRange as pagerPageIndexForRange,
+  pageIndexForSpan,
+  paginateText,
+  spanForPage,
+} from './ink-pager.js';
 
 export class BibleModelError extends Error {
   constructor(code, message) { super(message); this.name = 'BibleModelError'; this.code = code; }
@@ -10,18 +17,6 @@ const invalid = () => { throw new BibleModelError('INVALID_DATA', '圣经章节�
 const whiteSpace = /[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/gu;
 const projected = (text) => text.replace(whiteSpace, '');
 
-function safeBoundary(text, offset) {
-  if (offset <= 0 || offset >= text.length) return true;
-  const previous = text.charCodeAt(offset - 1), next = text.charCodeAt(offset);
-  return !(previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff);
-}
-
-function validRange(text, value) {
-  return object(value) && integer(value.start_utf16) && integer(value.end_utf16)
-    && value.end_utf16 > value.start_utf16 && value.end_utf16 <= text.length
-    && safeBoundary(text, value.start_utf16) && safeBoundary(text, value.end_utf16);
-}
-
 /** Validate coordinates against source text, without evaluating or altering source HTML. */
 export function validateBibleChapter(chapter) {
   if (!object(chapter) || chapter.schema_version !== 1 || !['ja', 'zh-CN'].includes(chapter.lang)
@@ -32,11 +27,12 @@ export function validateBibleChapter(chapter) {
   if (!Array.isArray(ranges)) invalid();
   let lastRangeEnd = 0;
   for (const range of ranges) {
-    if (!validRange(chapter.text, range) || range.start_utf16 < lastRangeEnd
+    if (!isValidUtf16Range(chapter.text, range) || range.start_utf16 < lastRangeEnd
       || typeof range.text !== 'string' || chapter.text.slice(range.start_utf16, range.end_utf16) !== range.text) invalid();
     lastRangeEnd = range.end_utf16;
   }
-  let previousVerse = -1, previousEnd = 0;
+  let previousVerse = -1;
+  let previousEnd = 0;
   for (let i = 0; i < chapter.verses.length; i++) {
     const verse = chapter.verses[i];
     if (!object(verse) || !integer(verse.verse) || verse.verse <= previousVerse
@@ -45,24 +41,34 @@ export function validateBibleChapter(chapter) {
       || ((verse.verse === 0) !== (verse.kind === 'superscription'))
       || typeof verse.text !== 'string' || !verse.text.length
       || verse.anchor_id !== `b${chapter.book_id}-c${chapter.chapter}-v${verse.verse}`
-      || !validRange(chapter.text, verse) || verse.start_utf16 < previousEnd
+      || !isValidUtf16Range(chapter.text, verse) || verse.start_utf16 < previousEnd
       || !['exact', 'whitespace', 'acrostic'].includes(verse.offset_match)) invalid();
     const span = chapter.text.slice(verse.start_utf16, verse.end_utf16);
     if (verse.offset_match === 'exact' && span !== verse.text) invalid();
     if (verse.offset_match === 'whitespace' && (!projected(verse.text) || projected(span) !== projected(verse.text))) invalid();
     if (verse.offset_match === 'acrostic') {
-      let cursor = verse.start_utf16, value = '', removed = 0;
+      let cursor = verse.start_utf16;
+      let value = '';
+      let removed = 0;
       for (const range of ranges) {
         if (range.end_utf16 <= cursor || range.start_utf16 >= verse.end_utf16) continue;
-        const left = Math.max(cursor, range.start_utf16), right = Math.min(verse.end_utf16, range.end_utf16);
-        value += chapter.text.slice(cursor, left); cursor = right; removed += right - left;
+        const left = Math.max(cursor, range.start_utf16);
+        const right = Math.min(verse.end_utf16, range.end_utf16);
+        value += chapter.text.slice(cursor, left);
+        cursor = right;
+        removed += right - left;
       }
       value += chapter.text.slice(cursor, verse.end_utf16);
       if (!removed || !projected(verse.text) || projected(value) !== projected(verse.text)) invalid();
     }
-    previousVerse = verse.verse; previousEnd = verse.end_utf16;
+    previousVerse = verse.verse;
+    previousEnd = verse.end_utf16;
   }
   return chapter;
+}
+
+function decorateBiblePages(pages) {
+  return pages.map((page) => ({ ...page, section: '圣经', sectionKey: 'bible' }));
 }
 
 /** Every page text/line keeps the original characters, including newline terminators. */
@@ -71,38 +77,35 @@ export function buildBiblePages(chapter, { columns = 20, lines = 4 } = {}) {
   if (!integer(columns, 1) || columns > 1000 || !integer(lines, 1) || lines > 1000) {
     throw new BibleModelError('INVALID_LAYOUT', '阅读行宽和行数必须为 1–1000 的整数');
   }
-  const wrapped = wrap(chapter.text, columns * 2);
-  const pages = [];
-  let offset = 0;
-  for (let i = 0; i < wrapped.length; i += lines) {
-    const pageLines = wrapped.slice(i, i + lines);
-    const text = pageLines.join('');
-    pages.push({ index: pages.length, section: '圣经', sectionKey: 'bible', text, lines: pageLines,
-      start_utf16: offset, end_utf16: offset + text.length });
-    offset += text.length;
+  try {
+    return decorateBiblePages(paginateText(chapter.text, { columns, lines }));
+  } catch {
+    invalid();
   }
-  if (offset !== chapter.text.length) invalid();
-  return pages;
 }
 
 function pageText(pages) {
   if (!Array.isArray(pages) || !pages.length) invalid();
-  let end = 0, text = '';
+  let end = 0;
+  let text = '';
   for (const page of pages) {
     if (!object(page) || page.start_utf16 !== end || typeof page.text !== 'string'
       || !page.text.length || page.end_utf16 !== end + page.text.length) invalid();
-    end = page.end_utf16; text += page.text;
+    end = page.end_utf16;
+    text += page.text;
   }
   return text;
 }
 
 /** Locate the first page overlapping a verified UTF-16 source range. */
 export function pageIndexForRange(pages, range) {
-  const text = pageText(pages);
-  if (!validRange(text, range)) throw new BibleModelError('INVALID_TARGET', '目标经节的原文位置无效');
-  const result = pages.findIndex((page) => page.end_utf16 > range.start_utf16 && page.start_utf16 < range.end_utf16);
-  if (result < 0) throw new BibleModelError('INVALID_TARGET', '目标经节没有对应的阅读页');
-  return result;
+  pageText(pages);
+  try {
+    return pagerPageIndexForRange(pages, range);
+  } catch (error) {
+    if (error?.code === 'INVALID_TARGET') throw new BibleModelError('INVALID_TARGET', '目标经节的原文位置无效');
+    invalid();
+  }
 }
 
 function sourceVerse(chapter, value) {
@@ -129,7 +132,8 @@ export function pageIndexForVerse(pages, chapter, verseOrTarget) {
 export function pageIndexForVerseRange(pages, chapter, from, to) {
   validateBibleChapter(chapter);
   if (pageText(pages) !== chapter.text) invalid();
-  const first = sourceVerse(chapter, from), last = sourceVerse(chapter, to);
+  const first = sourceVerse(chapter, from);
+  const last = sourceVerse(chapter, to);
   if (from > to) throw new BibleModelError('INVALID_TARGET', '经节范围起点不能晚于终点');
   return pageIndexForRange(pages, { start_utf16: first.start_utf16, end_utf16: last.end_utf16 });
 }
@@ -140,8 +144,7 @@ export function verseForPage(pages, chapter, pageIndex) {
   if (pageText(pages) !== chapter.text || !integer(pageIndex) || pageIndex >= pages.length) {
     throw new BibleModelError('INVALID_PAGE', '阅读页编号无效');
   }
-  const start = pages[pageIndex].start_utf16;
-  return chapter.verses.find((verse) => verse.end_utf16 > start) || chapter.verses[chapter.verses.length - 1];
+  return spanForPage(pages, chapter.verses, pageIndex);
 }
 
 /**
@@ -157,42 +160,32 @@ export function buildDisplayBiblePages(chapter, { columns = 20, lines = 4, showV
   if (!showVerseNumbers) {
     return { text: chapter.text, verses: chapter.verses, pages: buildBiblePages(chapter, { columns, lines }) };
   }
-  let text = '';
-  let cursor = 0;
-  const verses = [];
-  for (const verse of chapter.verses) {
-    if (verse.start_utf16 > cursor) text += chapter.text.slice(cursor, verse.start_utf16);
-    const start = text.length;
-    if (verse.verse > 0) text += `[${verse.verse}]`;
-    text += chapter.text.slice(verse.start_utf16, verse.end_utf16);
-    const end = text.length;
-    cursor = verse.end_utf16;
-    verses.push({ ...verse, start_utf16: start, end_utf16: end });
+  try {
+    const annotated = buildAnnotatedPages(chapter.text, chapter.verses, {
+      columns,
+      lines,
+      formatPrefix: (verse) => (verse.verse > 0 ? `[${verse.verse}]` : ''),
+    });
+    return {
+      text: annotated.text,
+      verses: annotated.spans,
+      pages: decorateBiblePages(annotated.pages),
+    };
+  } catch {
+    invalid();
   }
-  if (cursor < chapter.text.length) text += chapter.text.slice(cursor);
-
-  const wrapped = wrap(text, columns * 2);
-  const pages = [];
-  let offset = 0;
-  for (let i = 0; i < wrapped.length; i += lines) {
-    const pageLines = wrapped.slice(i, i + lines);
-    const chunk = pageLines.join('');
-    pages.push({ index: pages.length, section: '圣经', sectionKey: 'bible', text: chunk, lines: pageLines,
-      start_utf16: offset, end_utf16: offset + chunk.length });
-    offset += chunk.length;
-  }
-  if (offset !== text.length) invalid();
-  return { text, verses, pages };
 }
 
 export function displayPageIndexForVerse(display, verseNumber) {
   if (!display || !Array.isArray(display.pages) || !Array.isArray(display.verses)) invalid();
   if (!integer(verseNumber)) throw new BibleModelError('INVALID_VERSE', '经节编号必须为非负整数');
-  const verse = display.verses.find((item) => item.verse === verseNumber);
-  if (!verse) throw new BibleModelError('NO_VERSE', '原始章节中没有这个经节编号');
-  const index = display.pages.findIndex((page) => page.end_utf16 > verse.start_utf16 && page.start_utf16 < verse.end_utf16);
-  if (index < 0) throw new BibleModelError('INVALID_TARGET', '目标经节没有对应的阅读页');
-  return index;
+  try {
+    return pageIndexForSpan(display.pages, display.verses, (item) => item.verse === verseNumber);
+  } catch (error) {
+    if (error?.code === 'NO_SPAN') throw new BibleModelError('NO_VERSE', '原始章节中没有这个经节编号');
+    if (error?.code === 'INVALID_TARGET') throw new BibleModelError('INVALID_TARGET', '目标经节没有对应的阅读页');
+    invalid();
+  }
 }
 
 export function displayVerseForPage(display, pageIndex) {
@@ -200,6 +193,5 @@ export function displayVerseForPage(display, pageIndex) {
     || !integer(pageIndex) || pageIndex >= display.pages.length) {
     throw new BibleModelError('INVALID_PAGE', '阅读页编号无效');
   }
-  const start = display.pages[pageIndex].start_utf16;
-  return display.verses.find((verse) => verse.end_utf16 > start) || display.verses[display.verses.length - 1];
+  return spanForPage(display.pages, display.verses, pageIndex);
 }

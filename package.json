@@ -23,7 +23,7 @@
     "dev": "wrangler dev --local --config wrangler.local.jsonc --persist-to .wrangler/state --ip 127.0.0.1 --port 8787",
     "kv:import:local": "wrangler kv bulk put data/kv-bulk.bilingual.json --binding SCRIPTURE_KV --local --config wrangler.local.jsonc --persist-to .wrangler/state",
     "build": "npm run agent:build",
-    "prebuild": "rokid-head-control sync"
+    "prebuild": "rokid-head-control sync && rokid-ink-pager sync"
   },
   "engines": {
     "node": ">=22.12.0"
@@ -32,9 +32,13 @@
     "@yodaos-pkg/aix-cli": "0.13.0",
     "@yodaos-pkg/ink": "0.21.1",
     "rokid-head-control": "^0.1.0",
+    "rokid-ink-pager": "github:zcorw/rokid-ink-pager",
     "wrangler": "4.171.1"
   },
   "rokidHeadControl": {
+    "agentDir": "agent"
+  },
+  "rokidInkPager": {
     "agentDir": "agent"
   }
 }
