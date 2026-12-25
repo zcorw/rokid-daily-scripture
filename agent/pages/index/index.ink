@@ -25,6 +25,7 @@ import { createDataSource } from '../../lib/data-source.js';
 import { createLibraryExperience } from '../../lib/library-experience.js';
 import { createBibleDataSource } from '../../lib/bible-data-source.js';
 import { getHostViewport, highlightLineFields, lineFields } from '../../lib/agent-layout.js';
+import { createCitationHeadTrigger } from '../../lib/citation-head-trigger.js';
 
 export default {
   data: {
@@ -37,18 +38,14 @@ export default {
     canChooseEdition: false, editionTitle: '', dailyIndex: 1,
     hasRecent: false, languageLabel: '', selectedLanguage: '', languagePersistence: 'session', notice: ''
   },
-  startHeadGesture() {
-    if (typeof this.enableWorldAwareness === 'function') {
-      try { this.enableWorldAwareness({ mode: 'normal' }); } catch { /* Head gesture unavailable on host. */ }
-    }
-  },
-  stopHeadGesture() {
-    if (typeof this.disableWorldAwareness === 'function') {
-      try { this.disableWorldAwareness(); } catch { /* World awareness already stopped. */ }
-    }
+  syncHeadControl(state) {
+    if (!this.headTrigger) return;
+    const active = Boolean(this.pageVisible && state && state.module === 'daily' && state.mode === 'reading' && !state.viewportEditing);
+    this.headTrigger.setEnabled(active);
   },
   exitAgent() {
-    this.stopHeadGesture();
+    this.pageVisible = false;
+    if (this.headTrigger) this.headTrigger.destroy();
     if (typeof wx !== 'undefined' && typeof wx.exitMiniProgram === 'function') {
       try {
         wx.exitMiniProgram({
@@ -67,14 +64,24 @@ export default {
   onLoad(query) {
     const hostViewport = getHostViewport();
     this.hostKey = hostViewport.width + ':' + hostViewport.height;
+    this.pageVisible = true;
+    this.lastViewState = null;
+    this.headTrigger = createCitationHeadTrigger({
+      onStep: (delta) => {
+        if (this.experience) this.experience.handleHeadDirection(delta < 0 ? 'left' : 'right');
+      },
+    });
     this.experience = createLibraryExperience({
       hostViewport, enableViewport: true,
       ...createBibleDataSource({ config, bilingualPrefetch: true }),
       readRecord: createDataSource({ config, records, bilingualPrefetch: true }), config,
       onExit: () => this.exitAgent(),
-      onChange: (patch) => this.setData(patch)
+      onChange: (patch) => {
+        this.lastViewState = patch;
+        this.setData(patch);
+        this.syncHeadControl(patch);
+      }
     });
-    this.startHeadGesture();
     this.experience.start(query);
   },
   refreshLayout() {
@@ -83,18 +90,11 @@ export default {
     if (key !== this.hostKey) { this.hostKey = key; this.experience.setHostViewport(hostViewport); }
   },
   onReady() { this.refreshLayout(); console.log('[RDS] RDS-AGENT-20261212-K'); },
-  onShow() { this.refreshLayout(); this.startHeadGesture(); if (this.experience) this.experience.show(); },
+  onShow() { this.pageVisible = true; this.refreshLayout(); if (this.experience) this.experience.show(); this.syncHeadControl(this.lastViewState); },
   onTargetChanged() { this.refreshLayout(); },
   onStatusBarChange() { this.refreshLayout(); },
-  onHide() { this.stopHeadGesture(); if (this.experience) this.experience.hide(); },
-  onUnload() { this.stopHeadGesture(); if (this.experience) this.experience.destroy(); this.experience = null; },
-  onHeadGesture(event) {
-    if (!this.experience) return;
-    const gesture = event?.gesture || event?.detail?.gesture || '';
-    if (this.experience.handleHeadGesture(gesture)) {
-      if (typeof event?.preventDefault === 'function') event.preventDefault();
-    }
-  },
+  onHide() { this.pageVisible = false; if (this.headTrigger) this.headTrigger.setEnabled(false); if (this.experience) this.experience.hide(); },
+  onUnload() { this.pageVisible = false; if (this.headTrigger) { this.headTrigger.destroy(); this.headTrigger = null; } if (this.experience) this.experience.destroy(); this.experience = null; },
   onVoiceWakeup(event) {
     if (!this.experience) return;
     this.refreshLayout();

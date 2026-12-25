@@ -130,11 +130,11 @@ export function createReadingExperience({ readRecord, config = {}, onChange,
     }
     if (mode === 'language-error') return chooseLanguage();
   }
-  function handleHeadGesture(gesture) {
+  function handleHeadDirection(direction) {
     if (disposed || !visible || mode !== 'reading') return false;
-    const value = typeof gesture === 'string' ? gesture.toLowerCase() : '';
-    if (value === 'left' || value === 'turn_left') return reader.stepCitation(-1);
-    if (value === 'right' || value === 'turn_right' || value === 'shake' || value === 'nod') return reader.stepCitation(1);
+    const value = typeof direction === 'string' ? direction.toLowerCase() : '';
+    if (value === 'left') return reader.stepCitation(-1);
+    if (value === 'right') return reader.stepCitation(1);
     return false;
   }
   return {
@@ -144,7 +144,7 @@ export function createReadingExperience({ readRecord, config = {}, onChange,
       mode = 'reading'; choiceIndex = 0; candidateLanguage = ''; notice = '';
       visible = true; return reader.start(query);
     },
-    activate, chooseCitation, chooseRecent, chooseLanguage, quickSwitchLanguage, chooseViewport, chooseExit, cancelSelection, switchLanguage, handleHeadGesture,
+    activate, chooseCitation, chooseRecent, chooseLanguage, quickSwitchLanguage, chooseViewport, chooseExit, cancelSelection, switchLanguage, handleHeadDirection,
     setLayout(next) { reader.setLayout(next); },
     handleKey(code) {
       if (disposed || !visible || !['Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) return false;

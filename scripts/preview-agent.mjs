@@ -28,6 +28,22 @@ createServer(async (request, response) => {
         files['lib/voice-date-input.js'] = (await readFile(resolve('preview/mock-voice-input.js'), 'utf8'))
           .replace('__PREVIEW_TRANSCRIPT__', JSON.stringify((url.searchParams.get('transcript') || '').slice(0, 160)));
       }
+      if (url.searchParams.get('head') !== 'off') {
+        // Preview-only Gyroscope simulator driving real rokid-head-control; never part of agent/ or packed AIX.
+        files['lib/preview-head-gyro.js'] = await readFile(resolve('preview/mock-head-gyro.js'), 'utf8');
+        files['lib/citation-head-trigger.js'] =
+          `import { createPreviewGyroscope } from './preview-head-gyro.js';\n` +
+          files['lib/citation-head-trigger.js'].replace('createSensor = null,', 'createSensor = createPreviewGyroscope,');
+        files['pages/index/index.ink'] = files['pages/index/index.ink']
+          .replace(
+            "import { createCitationHeadTrigger } from '../../lib/citation-head-trigger.js';",
+            "import { createCitationHeadTrigger } from '../../lib/citation-head-trigger.js';\nimport { triggerSimulatedHeadTurn } from '../../lib/preview-head-gyro.js';"
+          )
+          .replace(
+            'onVoiceWakeup(event) {',
+            "onMessage(event) {\n    const data = event?.data;\n    if (data && data.type === 'sim-head') triggerSimulatedHeadTurn(data.action);\n  },\n  onVoiceWakeup(event) {"
+          );
+      }
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify(files)); return;
     }

@@ -21,25 +21,31 @@ function definition(source, injected = {}) {
 }
 
 function pageHarness() {
-  const calls = [], sourceArguments = [], factoryArguments = [], patches = [];
+  const calls = [], sourceArguments = [], factoryArguments = [], patches = [], headEvents = [];
+  let headOptions = null;
   const config = { mode: 'bundled', utcOffsetMinutes: 540, timeZoneLabel: 'JST' };
   const records = { '2026-12-08': { date: '2026-12-08', text: '自作テスト資料。' } };
   const readRecord = async () => records['2026-12-08'];
-  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadGesture', 'handleVoiceWakeup', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
+  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadDirection', 'handleVoiceWakeup', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
     .map((name) => [name, (...args) => calls.push([name, ...args])]));
   experience.canHandleBack = () => false;
+  const headTrigger = {
+    setEnabled(value) { headEvents.push(['setEnabled', Boolean(value)]); return Boolean(value); },
+    destroy() { headEvents.push(['destroy']); },
+  };
   const page = definition(pageSource, {
     config, records, getAgentLayout, getHostViewport, highlightLineFields, lineFields,
     createDataSource(options) { sourceArguments.push(options); return readRecord; },
     createLibraryExperience(options) { factoryArguments.push(options); return experience; },
     createBibleDataSource() { return { readBooks() {}, readChapter() {} }; },
+    createCitationHeadTrigger(options) { headOptions = options; headEvents.push(['create']); return headTrigger; },
   });
   const instance = {
     ...page,
     data: structuredClone(page.data),
     setData(patch) { patches.push(patch); Object.assign(this.data, patch); },
   };
-  return { instance, calls, sourceArguments, factoryArguments, patches, config, records, readRecord, experience };
+  return { instance, calls, sourceArguments, factoryArguments, patches, headEvents, getHeadOptions: () => headOptions, config, records, readRecord, experience };
 }
 
 function cardHarness(mode) {
@@ -129,38 +135,49 @@ test('Page custom events forward one activation or menu choice to the controller
   assert.deepEqual(h.calls, [['activate'], ['chooseCitation'], ['chooseRecent'], ['chooseLanguage'], ['chooseViewport'], ['returnDaily'], ['chooseExit']]);
 });
 
-test('Page exitAgent stops world awareness and invokes wx.exitMiniProgram or window.close fallback', () => {
+test('Page exitAgent destroys head control and invokes wx.exitMiniProgram or window.close fallback', () => {
   const calls = [];
   const pageWithWx = definition(pageSource, {
     config: {}, records: {}, getAgentLayout, getHostViewport, highlightLineFields, lineFields,
     createDataSource() { return () => {}; }, createLibraryExperience() { return {}; }, createBibleDataSource() { return {}; },
+    createCitationHeadTrigger() { return { setEnabled() {}, destroy() {} }; },
     wx: { exitMiniProgram(opts) { calls.push('wx.exitMiniProgram'); opts.fail?.(); } },
     window: { close() { calls.push('window.close'); } },
   });
-  pageWithWx.disableWorldAwareness = () => calls.push('disableWorldAwareness');
+  pageWithWx.headTrigger = { destroy() { calls.push('headTrigger.destroy'); } };
   assert.equal(pageWithWx.exitAgent(), true);
-  assert.deepEqual(calls, ['disableWorldAwareness', 'wx.exitMiniProgram', 'window.close']);
+  assert.deepEqual(calls, ['headTrigger.destroy', 'wx.exitMiniProgram', 'window.close']);
 });
 
-test('Page enables world awareness on load/show, disables on hide/unload, and forwards head gestures', () => {
+test('Page drives daily citation head control via rokid-head-control lifecycle and removes legacy world awareness', () => {
+  assert.doesNotMatch(pageSource, /enableWorldAwareness|disableWorldAwareness|onHeadGesture/);
   const h = pageHarness();
-  const awareness = [];
-  h.instance.enableWorldAwareness = (opts) => awareness.push(['enable', opts?.mode]);
-  h.instance.disableWorldAwareness = () => awareness.push(['disable']);
-  h.experience.handleHeadGesture = (g) => { h.calls.push(['handleHeadGesture', g]); return g === 'shake'; };
   h.instance.onLoad(null);
-  let prevented = 0;
-  h.instance.onHeadGesture({ gesture: 'shake', preventDefault() { prevented++; } });
-  h.instance.onHeadGesture({ gesture: 'unknown', preventDefault() { prevented++; } });
+  const onChange = h.factoryArguments[0].onChange;
+  onChange({ module: 'daily', mode: 'reading', viewportEditing: false });
+  h.getHeadOptions().onStep(-1);
+  h.getHeadOptions().onStep(1);
+  onChange({ module: 'daily', mode: 'daily-menu', viewportEditing: false });
+  onChange({ module: 'daily', mode: 'reading', viewportEditing: true });
+  onChange({ module: 'bible', mode: 'reading', viewportEditing: false });
+  onChange({ module: 'daily', mode: 'reading', viewportEditing: false });
   h.instance.onHide();
   h.instance.onShow();
   h.instance.onUnload();
-  assert.equal(prevented, 1);
-  assert.deepEqual(awareness, [
-    ['enable', 'normal'],
-    ['disable'],
-    ['enable', 'normal'],
-    ['disable'],
+  assert.deepEqual(h.calls.filter(([name]) => name === 'handleHeadDirection'), [
+    ['handleHeadDirection', 'left'],
+    ['handleHeadDirection', 'right'],
+  ]);
+  assert.deepEqual(h.headEvents, [
+    ['create'],
+    ['setEnabled', true],
+    ['setEnabled', false],
+    ['setEnabled', false],
+    ['setEnabled', false],
+    ['setEnabled', true],
+    ['setEnabled', false],
+    ['setEnabled', true],
+    ['destroy'],
   ]);
 });
 

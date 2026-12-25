@@ -633,9 +633,9 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (module === 'daily') return daily.chooseExit();
       if (mode === 'bible-menu') return requestExit();
     },
-    handleHeadGesture(gesture) {
+    handleHeadDirection(direction) {
       if (disposed || !visible || viewportMode || module !== 'daily') return false;
-      return daily.handleHeadGesture(gesture);
+      return daily.handleHeadDirection(direction);
     },
     handleVoiceWakeup(event) {
       if (disposed || !visible || viewportMode) return false;
