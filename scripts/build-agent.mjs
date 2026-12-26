@@ -24,7 +24,7 @@ const packageCheck = await checkAgentPackage(artifact, { expectedMode: preparati
 const definition = JSON.parse(run(['show', artifact, '--compact'], true));
 const contents = run(['list', artifact], true);
 for (const member of ['components/scripture-card/index.ink', 'generated/scriptures.js', 'pages/index/index.ink',
-  'lib/ink-pager.js', 'lib/library-experience.js', 'lib/bible-data-source.js', 'lib/bible-reader-model.js', 'lib/bible-citation.js', 'lib/book-search.js', 'lib/viewport-settings.js', 'lib/reading-history.js', 'lib/head-control.js', 'lib/citation-head-trigger.js']) {
+  'lib/ink-pager.js', 'lib/library-experience.js', 'lib/bible-data-source.js', 'lib/bible-reader-model.js', 'lib/bible-citation.js', 'lib/book-search.js', 'lib/viewport-settings.js', 'lib/reading-history.js', 'lib/head-control.js', 'lib/citation-head-trigger.js', 'lib/head-pointer.js', 'lib/bible-grid-pointer.js']) {
   if (!contents.includes(member)) throw new Error(`Required Agent member missing: ${member}`);
 }
 if (/\.epub\b|\.sqlite3?\b|\.jsonl\b|kv-bulk\.json|wrangler\.local|\.env\b/i.test(contents)) throw new Error('Unrelated private file in Agent archive');

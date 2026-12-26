@@ -349,13 +349,23 @@ test('temple long-press (onVoiceWakeup assistant) quickly switches daily languag
   assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
   h.experience.handleBack();
 
-  // Bible book/chapter lists and menus do not trigger quick switch,
-  // while Bible chapter reading switches language keeping book, chapter, and verse position!
+  // Bible book/chapter catalogs also support temple long-press language switching,
+  // while menus/history/search ignore it; Bible chapter reading switches keeping book, chapter, and verse!
   await h.books();
-  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await tick();
+  assert.equal(h.last().screen, 'books');
+  assert.equal(h.last().selectedLanguage, 'zh-CN');
   h.experience.activate();
   assert.equal(h.last().screen, 'chapters');
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await tick();
+  assert.equal(h.last().screen, 'chapters');
+  assert.equal(h.last().selectedLanguage, 'ja');
+  h.experience.openCatalogMenu();
+  assert.equal(h.last().mode, 'bible-menu');
   assert.equal(h.experience.handleVoiceWakeup({ keyword: 'assistant' }), false);
+  h.experience.handleBack();
   await h.experience.activate();
   assert.equal(h.last().screen, 'chapter');
   assert.equal(h.last().selectedLanguage, 'ja');
