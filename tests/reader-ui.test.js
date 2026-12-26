@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { getAgentLayout, getHostViewport, highlightLineFields, lineFields } from '../agent/lib/agent-layout.js';
+import { initialGridData } from '../agent/lib/bible-grid-pointer.js';
 
 const pageSource = await readFile(new URL('../agent/pages/index/index.ink', import.meta.url), 'utf8');
 const cardSource = await readFile(new URL('../agent/components/scripture-card/index.ink', import.meta.url), 'utf8');
@@ -21,31 +22,48 @@ function definition(source, injected = {}) {
 }
 
 function pageHarness() {
-  const calls = [], sourceArguments = [], factoryArguments = [], patches = [], headEvents = [];
-  let headOptions = null;
+  const calls = [], sourceArguments = [], factoryArguments = [], patches = [], headEvents = [], gridEvents = [];
+  let headOptions = null, gridOptions = null, gridActive = false, gridScene = null;
   const config = { mode: 'bundled', utcOffsetMinutes: 540, timeZoneLabel: 'JST' };
   const records = { '2026-12-08': { date: '2026-12-08', text: '自作テスト資料。' } };
   const readRecord = async () => records['2026-12-08'];
-  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadDirection', 'handleVoiceWakeup', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'setHostViewport']
+  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadDirection', 'handleVoiceWakeup', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'selectBookById', 'selectChapter', 'setHostViewport']
     .map((name) => [name, (...args) => calls.push([name, ...args])]));
   experience.canHandleBack = () => false;
   const headTrigger = {
     setEnabled(value) { headEvents.push(['setEnabled', Boolean(value)]); return Boolean(value); },
     destroy() { headEvents.push(['destroy']); },
   };
+  const gridPointer = {
+    sync(state, visible) {
+      gridActive = Boolean(visible && state && state.module === 'bible' && state.mode === 'library-list' && !state.viewportEditing && !state.searchActive && (state.screen === 'books' || state.screen === 'chapters'));
+      gridScene = gridActive ? { screen: state.screen, clipHeight: 200 } : null;
+      gridEvents.push(['sync', gridActive]);
+      return gridActive;
+    },
+    confirm() { gridEvents.push(['confirm']); return 'book:1'; },
+    toggleTestament() { gridEvents.push(['toggleTestament']); return true; },
+    setTestament(t) { gridEvents.push(['setTestament', t]); return true; },
+    scrollBy(d) { gridEvents.push(['scrollBy', d]); return true; },
+    getScene() { return gridScene; },
+    isActive() { return gridActive; },
+    stop() { gridActive = false; gridEvents.push(['stop']); },
+    destroy() { gridActive = false; gridEvents.push(['destroy']); },
+  };
   const page = definition(pageSource, {
-    config, records, getAgentLayout, getHostViewport, highlightLineFields, lineFields,
+    config, records, getAgentLayout, getHostViewport, highlightLineFields, lineFields, initialGridData,
     createDataSource(options) { sourceArguments.push(options); return readRecord; },
     createLibraryExperience(options) { factoryArguments.push(options); return experience; },
     createBibleDataSource() { return { readBooks() {}, readChapter() {} }; },
     createCitationHeadTrigger(options) { headOptions = options; headEvents.push(['create']); return headTrigger; },
+    createBibleGridController(options) { gridOptions = options; gridEvents.push(['create']); return gridPointer; },
   });
   const instance = {
     ...page,
     data: structuredClone(page.data),
     setData(patch) { patches.push(patch); Object.assign(this.data, patch); },
   };
-  return { instance, calls, sourceArguments, factoryArguments, patches, headEvents, getHeadOptions: () => headOptions, config, records, readRecord, experience };
+  return { instance, calls, sourceArguments, factoryArguments, patches, headEvents, gridEvents, getHeadOptions: () => headOptions, getGridOptions: () => gridOptions, config, records, readRecord, experience };
 }
 
 function cardHarness(mode) {
@@ -135,18 +153,20 @@ test('Page custom events forward one activation or menu choice to the controller
   assert.deepEqual(h.calls, [['activate'], ['chooseCitation'], ['chooseRecent'], ['chooseLanguage'], ['chooseViewport'], ['returnDaily'], ['chooseExit']]);
 });
 
-test('Page exitAgent destroys head control and invokes wx.exitMiniProgram or window.close fallback', () => {
+test('Page exitAgent destroys head control and grid pointer and invokes wx.exitMiniProgram or window.close fallback', () => {
   const calls = [];
   const pageWithWx = definition(pageSource, {
-    config: {}, records: {}, getAgentLayout, getHostViewport, highlightLineFields, lineFields,
+    config: {}, records: {}, getAgentLayout, getHostViewport, highlightLineFields, lineFields, initialGridData,
     createDataSource() { return () => {}; }, createLibraryExperience() { return {}; }, createBibleDataSource() { return {}; },
     createCitationHeadTrigger() { return { setEnabled() {}, destroy() {} }; },
+    createBibleGridController() { return { sync() {}, stop() {}, destroy() {} }; },
     wx: { exitMiniProgram(opts) { calls.push('wx.exitMiniProgram'); opts.fail?.(); } },
     window: { close() { calls.push('window.close'); } },
   });
   pageWithWx.headTrigger = { destroy() { calls.push('headTrigger.destroy'); } };
+  pageWithWx.gridPointer = { destroy() { calls.push('gridPointer.destroy'); } };
   assert.equal(pageWithWx.exitAgent(), true);
-  assert.deepEqual(calls, ['headTrigger.destroy', 'wx.exitMiniProgram', 'window.close']);
+  assert.deepEqual(calls, ['headTrigger.destroy', 'gridPointer.destroy', 'wx.exitMiniProgram', 'window.close']);
 });
 
 test('Page drives daily citation head control via rokid-head-control lifecycle and removes legacy world awareness', () => {
@@ -317,4 +337,37 @@ test('the edition row opens the selector separately from the language action', (
   assert.match(pageSource, /bindchooseedition="onChooseEdition"/);
   assert.match(cardSource, /catchtap="chooseEdition"/);
   assert.match(cardSource, /mode === 'edition-list'/);
+});
+
+test('Page switches sensors cleanly between daily head-control and Bible grid head-pointer', () => {
+  const h = pageHarness();
+  h.instance.onLoad(null);
+  const onChange = h.factoryArguments[0].onChange;
+
+  // Daily reading enables headTrigger and keeps gridPointer inactive.
+  onChange({ module: 'daily', mode: 'reading', viewportEditing: false });
+  assert.equal(h.gridEvents.at(-1)[1], false);
+  assert.equal(h.headEvents.at(-1)[1], true);
+
+  // Entering Bible books catalog disables headTrigger first, then activates gridPointer.
+  onChange({ module: 'bible', screen: 'books', mode: 'library-list', searchActive: false, viewportEditing: false });
+  assert.equal(h.headEvents.at(-1)[1], false);
+  assert.equal(h.gridEvents.at(-1)[1], true);
+
+  // Keys while grid is active route to gridPointer instead of legacy list handleKey.
+  h.calls.length = 0;
+  let prevented = 0;
+  const key = (code) => ({ code, preventDefault() { prevented++; } });
+  h.instance.onKeyUp(key('ArrowDown'));
+  h.instance.onKeyUp(key('Enter'));
+  assert.equal(prevented, 2);
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.gridEvents.slice(-2), [['toggleTestament'], ['confirm']]);
+
+  // Opening chapter grid scrolls on ArrowDown; hiding stops gridPointer.
+  onChange({ module: 'bible', screen: 'chapters', mode: 'library-list', searchActive: false, viewportEditing: false });
+  h.instance.onKeyUp(key('ArrowDown'));
+  assert.equal(h.gridEvents.at(-1)[0], 'scrollBy');
+  h.instance.onHide();
+  assert.equal(h.gridEvents.at(-1)[0], 'stop');
 });

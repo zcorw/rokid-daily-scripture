@@ -98,8 +98,8 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (module === 'daily' && !viewportEditor.isActive() && visible && !disposed) {
         const bounds = menuWindow(state.menuTotal, state.choiceIndex || 0, effectiveBox.height);
         onChange({ ...state, module: 'daily', bookSearchVisible: false, historyVisible: false,
-          searchFocused: false, historyFocused: false, searchText: '', canAdjustViewport: hasViewport, canExit: hasExit,
-          viewportHeight: effectiveBox.height, viewportTop: effectiveBox.top, viewportEditing: false,
+          searchFocused: false, historyFocused: false, searchActive: false, searchText: '', canAdjustViewport: hasViewport, canExit: hasExit,
+          hostWidth: host.width, viewportHeight: effectiveBox.height, viewportTop: effectiveBox.top, viewportEditing: false,
           ...bounds, marker: 'RDS-AGENT-20261212-K' });
       }
     },
@@ -115,8 +115,8 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       ...lineFields(snap.guideLines), ...highlightLineFields(), rowCount: snap.layout.lines,
       listRow: -1, choiceIndex: 0, notice: '', statusLabel: '',
       hasCitation: false, citationLabel: '', canAdjustViewport: hasViewport, canExit: hasExit,
-      bookSearchVisible: false, historyVisible: false, searchFocused: false, historyFocused: false, searchText: '',
-      viewportHeight: snap.viewportHeight, viewportTop: snap.viewportTop, viewportEditing: true,
+      bookSearchVisible: false, historyVisible: false, searchFocused: false, historyFocused: false, searchActive: false, searchText: '',
+      hostWidth: host.width, viewportHeight: snap.viewportHeight, viewportTop: snap.viewportTop, viewportEditing: true,
       viewportMaxTop: snap.viewportMaxTop, viewportMinHeight: snap.viewportMinHeight, hostHeight: snap.hostHeight,
       menuStart: 0, menuEnd: 8, marker: 'RDS-AGENT-20261212-K' });
   }
@@ -237,13 +237,18 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       editionId: currentEdition?.edition_id || '', editionTitle: shortTitle(currentEdition?.title || '', 16),
       canChooseEdition, dailyIndex,
       hasCitation: false, citationLabel: '', canAdjustViewport: hasViewport, canExit: hasExit,
-      viewportHeight: effectiveBox.height, viewportTop: effectiveBox.top, viewportEditing: false,
+      hostWidth: host.width, viewportHeight: effectiveBox.height, viewportTop: effectiveBox.top, viewportEditing: false,
       ...bounds,
       bookSearchVisible: screen === 'books' && mode === 'library-list',
       historyVisible: screen === 'books' && mode === 'library-list' && !searchActive,
       searchFocused: headerFocus === 'search',
       historyFocused: headerFocus === 'history',
+      searchActive,
       searchText,
+      catalogBooks: screen === 'books' && !searchActive && mode === 'library-list'
+        ? books.map((item) => ({ book_id: item.book_id, name: item.name, chapter_count: item.chapter_count }))
+        : null,
+      currentBookMeta: book ? { book_id: book.book_id, name: book.name, chapter_count: book.chapter_count } : null,
       bookId: book?.book_id, chapterNumber: chapter?.chapter, chapterChoice,
       pageIndex, pageCount: pages.length, bookIndex, bookCount: books.length,
       historyIndex, historyCount: historyEntries.length,
@@ -375,6 +380,30 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     screen = 'chapters'; mode = 'library-list'; notice = ''; retry = null;
     chapterChoice = chapter?.book_id === selected.book_id ? chapter.chapter : 1;
     emit();
+  }
+  function selectBookById(bookId) {
+    if (disposed || !visible || module !== 'bible' || screen !== 'books' || mode !== 'library-list') return false;
+    const source = books.length ? books : (catalogs[lang] || []);
+    const idx = source.findIndex((item) => item.book_id === bookId);
+    if (idx < 0) return false;
+    books = source.slice();
+    bookIndex = idx;
+    const selected = books[bookIndex];
+    searchActive = false; headerFocus = ''; notice = ''; retry = null;
+    if (Number(selected.chapter_count) === 1) {
+      return openChapter(1, { bookIdOverride: selected.book_id, editionId: currentEdition?.edition_id, highlightVerses: [], fromDaily: false });
+    }
+    selectBook();
+    return true;
+  }
+  function selectChapter(chapterNumber) {
+    if (disposed || !visible || module !== 'bible' || screen !== 'chapters' || mode !== 'library-list') return false;
+    const selected = currentBook();
+    if (!selected) return false;
+    const num = Math.floor(Number(chapterNumber));
+    if (!Number.isSafeInteger(num) || num < 1 || num > Number(selected.chapter_count)) return false;
+    chapterChoice = num;
+    return openChapter(num, { editionId: currentEdition?.edition_id, highlightVerses: [], fromDaily: false });
   }
   async function openChapter(number, { language = lang, editionId = preferred[language], fromEnd = false, verse, bookIdOverride, highlightVerses, fromDaily, resumeHistory } = {}) {
     if (disposed || !visible || module !== 'bible') return;
@@ -621,7 +650,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       }
       return false;
     },
-    returnDaily, showBooks, openHistory, startBookSearch, openCitation,
+    returnDaily, showBooks, openHistory, startBookSearch, openCitation, selectBookById, selectChapter,
     setLayout(next) { applyLayout(next, true); },
     setHostViewport(nextHost) {
       if (disposed || !nextHost || !Number.isFinite(nextHost.width) || !Number.isFinite(nextHost.height)) return;
