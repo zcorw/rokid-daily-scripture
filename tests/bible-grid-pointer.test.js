@@ -148,7 +148,7 @@ test('edge-triggered smooth scrolling advances downward and upward after 120ms l
   ctrl.destroy();
 });
 
-test('800ms dwell auto-clicks hovered book/chapter and pauses dwell while edge-scrolling', () => {
+test('800ms dwell requires head movement after page entry and pauses dwell while edge-scrolling', () => {
   const { factory, created } = fakeSensorFactory();
   const events = [];
   const patches = [];
@@ -166,9 +166,20 @@ test('800ms dwell auto-clicks hovered book/chapter and pauses dwell while edge-s
     hostWidth: 480, viewportHeight: 352, catalogBooks: books,
   }, true);
 
-  // Dwell steadily on centered book cell for 800ms -> progress bar grows then auto-clicks once.
+  // Staying completely motionless right after entering the page must NOT auto-click even after 1.6s.
   let t = 2000;
-  for (let i = 0; i <= 42; i++) {
+  for (let i = 0; i <= 80; i++) {
+    t += 20;
+    created[0].emitReading(t, 0, 0);
+  }
+  assert.equal(events.length, 0, 'must not auto-click immediately on page entry without moving');
+
+  // Once the user moves their head intentionally (>= 10px), dwell arms and 800ms auto-clicks cleanly.
+  for (let i = 0; i < 6; i++) {
+    t += 20;
+    created[0].emitReading(t, 0, -0.8);
+  }
+  for (let i = 0; i <= 45; i++) {
     t += 20;
     created[0].emitReading(t, 0, 0);
   }

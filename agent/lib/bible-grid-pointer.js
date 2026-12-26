@@ -395,6 +395,7 @@ export function createBibleGridController({
   maxScrollSpeed = GRID_DEFAULTS.maxScrollSpeed,
   edgeLeadInMs = GRID_DEFAULTS.edgeLeadInMs,
   frameThrottleMs = GRID_DEFAULTS.frameThrottleMs,
+  armMovePx = 10,
 } = {}) {
   let disposed = false;
   let active = false;
@@ -408,6 +409,11 @@ export function createBibleGridController({
   let edgeDir = 0;
   let edgeEnteredAt = 0;
   let lastReadingMs = null;
+  let edgeEngaging = false;
+  let awaitingMoveToArm = false;
+  let armOriginX = 0;
+  let armOriginY = 0;
+  let armOriginId = '';
   let dwellSuspended = false;
 
   let activeId = '';
@@ -534,18 +540,42 @@ export function createBibleGridController({
     };
   }
 
-  function setDwellSuspended(suspended) {
-    const next = Boolean(suspended);
+  function syncDwellPolicy() {
+    const next = Boolean(awaitingMoveToArm || edgeEngaging);
     if (next === dwellSuspended) return;
     dwellSuspended = next;
     if (pointer) pointer.configure({ autoClick: !dwellSuspended });
   }
 
+  function disarmUntilMove() {
+    const snap = pointer ? pointer.snapshot() : { x: Math.round((scene?.viewportWidth || 480) / 2), y: Math.round((scene?.viewportHeight || 352) / 2) };
+    armOriginX = snap.x;
+    armOriginY = snap.y;
+    const hit = hitTestGridScene(scene, snap.x, snap.y, scrollY);
+    armOriginId = hit ? hit.id : '';
+    awaitingMoveToArm = true;
+    syncDwellPolicy();
+  }
+
+  function checkArmOnMove() {
+    if (!awaitingMoveToArm || !pointer) return;
+    const snap = pointer.snapshot();
+    const dx = Math.abs(snap.x - armOriginX);
+    const dy = Math.abs(snap.y - armOriginY);
+    const hit = hitTestGridScene(scene, snap.x, snap.y, scrollY);
+    const hitId = hit ? hit.id : '';
+    if (dx + dy >= armMovePx || hitId !== armOriginId) {
+      awaitingMoveToArm = false;
+      syncDwellPolicy();
+    }
+  }
+
   function updateEdgeScroll(nowMs) {
     if (!scene || !pointer || scene.maxScrollY <= 0) {
       edgeDir = 0;
+      edgeEngaging = false;
       lastReadingMs = nowMs;
-      setDwellSuspended(false);
+      syncDwellPolicy();
       return false;
     }
     const dtSec = lastReadingMs !== null && nowMs > lastReadingMs
@@ -571,10 +601,10 @@ export function createBibleGridController({
       edgeEnteredAt = nowMs;
     }
 
-    const engaging = dir !== 0 && nowMs - edgeEnteredAt >= edgeLeadInMs;
-    setDwellSuspended(engaging);
+    edgeEngaging = dir !== 0 && nowMs - edgeEnteredAt >= edgeLeadInMs;
+    syncDwellPolicy();
 
-    if (engaging && dtSec > 0) {
+    if (edgeEngaging && dtSec > 0) {
       const minSpeed = maxScrollSpeed * 0.28;
       const speed = minSpeed + (maxScrollSpeed - minSpeed) * (depth * depth);
       const next = Math.max(0, Math.min(scene.maxScrollY, scrollY + dir * speed * dtSec));
@@ -666,6 +696,7 @@ export function createBibleGridController({
       },
       onReading(ms) {
         if (!active || disposed) return;
+        checkArmOnMove();
         const scrolled = updateEdgeScroll(ms);
         if (scrolled && pointer) {
           // Re-evaluate hover/active under the newly scrolled grid position.
@@ -688,9 +719,11 @@ export function createBibleGridController({
 
   function stopPointer() {
     edgeDir = 0;
+    edgeEngaging = false;
+    awaitingMoveToArm = false;
     lastReadingMs = null;
     activeId = '';
-    setDwellSuspended(false);
+    syncDwellPolicy();
     if (pointer) {
       try { pointer.stop(); } catch { /* ignore */ }
     }
@@ -766,10 +799,11 @@ export function createBibleGridController({
     if (enteringGrid || paused || recreated) {
       paused = false;
       pointer.center();
+      disarmUntilMove();
       const started = pointer.start();
       if (!started) paused = true;
     } else if (sceneChanged) {
-      // Refresh hover under current cursor without forcing recenter unless entering chapters.
+      disarmUntilMove();
       const snap = pointer.snapshot();
       const hit = hitTestGridScene(scene, snap.x, snap.y, scrollY);
       activeId = hit ? hit.id : '';
@@ -808,6 +842,7 @@ export function createBibleGridController({
         scene.viewportWidth, scene.viewportHeight,
       ].join('|');
       const snap = pointer ? pointer.snapshot() : { x: 240, y: 176 };
+      disarmUntilMove();
       const hit = hitTestGridScene(scene, snap.x, snap.y, scrollY);
       activeId = hit ? hit.id : '';
       emit({ ...buildScenePatch(), ...buildFramePatch(true) });
