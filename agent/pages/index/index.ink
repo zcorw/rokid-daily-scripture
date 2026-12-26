@@ -150,7 +150,7 @@ export default {
     if (this.gridPointer && this.gridPointer.isActive()) {
       if (code === 'Enter') {
         event.preventDefault();
-        this.gridPointer.confirm();
+        this.experience.openCatalogMenu();
         return;
       }
       if (code === 'ArrowUp' || code === 'ArrowDown') {
@@ -250,6 +250,8 @@ export default {
         <view ink:if="{{gridShowScrollbar}}" class="scrollbar-track" style="top: {{gridClipTop}}px; height: {{gridClipHeight}}px;">
           <view class="scrollbar-thumb" style="top: {{gridThumbTop}}px; height: {{gridThumbHeight}}px;"></view>
         </view>
+
+        <view ink:if="{{gridDwellWidth > 0}}" class="dwell-bar" style="width: {{gridDwellWidth}}px;"></view>
 
         <view class="grid-footer">
           <text class="footer-left">{{gridFooterLeft}}</text>
@@ -382,6 +384,7 @@ scripture-card { display: block; width: 100%; height: 100%; }
 .edge-label-engaged { color: #000000; }
 .scrollbar-track { position: absolute; right: 4px; width: 4px; background-color: #0c2e13; border-radius: 2px; }
 .scrollbar-thumb { position: absolute; left: 0; width: 4px; background-color: #40ff5e; border-radius: 2px; }
+.dwell-bar { position: absolute; left: 12px; bottom: 26px; height: 3px; background-color: #afffc7; }
 .grid-footer {
   position: absolute;
   left: 12px;

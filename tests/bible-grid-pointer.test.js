@@ -148,6 +148,120 @@ test('edge-triggered smooth scrolling advances downward and upward after 120ms l
   ctrl.destroy();
 });
 
+test('800ms dwell auto-clicks hovered book/chapter and pauses dwell while edge-scrolling', () => {
+  const { factory, created } = fakeSensorFactory();
+  const events = [];
+  const patches = [];
+  const books = makeBooks('zh-CN');
+  const ctrl = createBibleGridController({
+    sensorFactory: factory,
+    onPatch: (p) => patches.push(p),
+    onSelectBook: (id) => events.push(['book', id]),
+    onSelectChapter: (n) => events.push(['chapter', n]),
+  });
+
+  ctrl.sync({
+    module: 'bible', screen: 'books', mode: 'library-list',
+    selectedLanguage: 'zh-CN', searchActive: false, viewportEditing: false,
+    hostWidth: 480, viewportHeight: 352, catalogBooks: books,
+  }, true);
+
+  // Dwell steadily on centered book cell for 800ms -> progress bar grows then auto-clicks once.
+  let t = 2000;
+  for (let i = 0; i <= 42; i++) {
+    t += 20;
+    created[0].emitReading(t, 0, 0);
+  }
+  assert(patches.some((p) => (p.gridDwellWidth || 0) > 0), 'expected visible dwell progress width');
+  assert.equal(events.length, 1);
+  assert.equal(events[0][0], 'book');
+
+  // On a shorter viewport while actively edge-scrolling, dwell must NOT trigger accidental auto-click.
+  events.length = 0;
+  ctrl.sync({
+    module: 'bible', screen: 'books', mode: 'library-list',
+    selectedLanguage: 'zh-CN', searchActive: false, viewportEditing: false,
+    hostWidth: 480, viewportHeight: 196, catalogBooks: books,
+  }, true);
+  // Drive pointer to bottom edge on the newly resized pointer sensor and keep scrolling for > 800ms.
+  const activeSensor = created.at(-1);
+  assert.equal(activeSensor.running, true);
+  for (let i = 0; i < 30; i++) {
+    t += 20;
+    activeSensor.emitReading(t, -2.5, 0);
+  }
+  assert(ctrl.getScrollY() > 0, 'scrolled downward at bottom edge');
+  assert.equal(events.length, 0, 'must not auto-click while actively edge-scrolling');
+  ctrl.destroy();
+});
+
+test('catalog and chapter screens support temple long-press language switch and tap function menu', async () => {
+  const states = [];
+  const exp = createLibraryExperience({
+    readRecord: async (date, lang) => ({
+      schema_version: 1, date, language: lang,
+      scripture: { text: '每日经文', reference: '创 1:1' },
+      commentary: { paragraphs: [{ text: '解说' }] },
+    }),
+    readBooks: async (lang) => ({ books: makeBooks(lang) }),
+    readChapter: async (book_id, chapter, lang) => ({
+      schema_version: 1, book_id, chapter, lang,
+      text: '第一节内容',
+      verses: [{ verse: 1, verse_id: 1, index: 0, label: '1', kind: 'verse', text: '第一节内容', start_utf16: 0, end_utf16: 5, anchor_id: `b${book_id}-c${chapter}-v1`, offset_match: 'exact' }],
+    }),
+    config: { defaultLanguage: 'ja', utcOffsetMinutes: 540 },
+    preferenceStore: null,
+    enableViewport: true,
+    onChange: (s) => states.push(structuredClone(s)),
+  });
+
+  await exp.start();
+  await exp.showBooks();
+  assert.equal(states.at(-1).selectedLanguage, 'ja');
+
+  // Long-press on books catalog switches ja -> zh-CN and keeps books screen.
+  assert.equal(exp.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(states.at(-1).screen, 'books');
+  assert.equal(states.at(-1).mode, 'library-list');
+  assert.equal(states.at(-1).selectedLanguage, 'zh-CN');
+
+  // Enter chapter grid for book 19, then long-press switches zh-CN -> ja keeping book 19 chapters.
+  exp.selectBookById(19);
+  assert.equal(states.at(-1).screen, 'chapters');
+  assert.equal(exp.handleVoiceWakeup({ keyword: 'assistant' }), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(states.at(-1).screen, 'chapters');
+  assert.equal(states.at(-1).bookId, 19);
+  assert.equal(states.at(-1).selectedLanguage, 'ja');
+
+  // Tapping temple opens bible-menu from catalog/chapters; Backspace closes menu back to library-list.
+  assert.equal(exp.openCatalogMenu(), true);
+  assert.equal(states.at(-1).mode, 'bible-menu');
+  assert.equal(exp.canHandleBack(), true);
+  assert.equal(exp.handleBack(), true);
+  assert.equal(states.at(-1).mode, 'library-list');
+  assert.equal(states.at(-1).screen, 'chapters');
+
+  // Opening menu from books root: canHandleBack is true while menu open, Backspace restores books without exiting.
+  await exp.showBooks();
+  assert.equal(exp.canHandleBack(), false);
+  assert.equal(exp.openCatalogMenu(), true);
+  assert.equal(exp.canHandleBack(), true);
+  assert.equal(exp.handleBack(), true);
+  assert.equal(states.at(-1).screen, 'books');
+  assert.equal(states.at(-1).mode, 'library-list');
+  assert.equal(exp.canHandleBack(), false);
+
+  // Switching language from catalog menu works and returns to books.
+  assert.equal(exp.openCatalogMenu(), true);
+  await exp.activate(); // choiceIndex 0 = language switch
+  assert.equal(states.at(-1).screen, 'books');
+  assert.equal(states.at(-1).mode, 'library-list');
+  assert.equal(states.at(-1).selectedLanguage, 'zh-CN');
+  exp.destroy();
+});
+
 test('confirm activates book, tab toggle, history, search, and chapter grid targets', () => {
   const { factory } = fakeSensorFactory();
   const events = [];

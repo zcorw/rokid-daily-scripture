@@ -27,7 +27,7 @@ function pageHarness() {
   const config = { mode: 'bundled', utcOffsetMinutes: 540, timeZoneLabel: 'JST' };
   const records = { '2026-12-08': { date: '2026-12-08', text: '自作テスト資料。' } };
   const readRecord = async () => records['2026-12-08'];
-  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadDirection', 'handleVoiceWakeup', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'selectBookById', 'selectChapter', 'setHostViewport']
+  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadDirection', 'handleVoiceWakeup', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'selectBookById', 'selectChapter', 'openCatalogMenu', 'setHostViewport']
     .map((name) => [name, (...args) => calls.push([name, ...args])]));
   experience.canHandleBack = () => false;
   const headTrigger = {
@@ -354,15 +354,15 @@ test('Page switches sensors cleanly between daily head-control and Bible grid he
   assert.equal(h.headEvents.at(-1)[1], false);
   assert.equal(h.gridEvents.at(-1)[1], true);
 
-  // Keys while grid is active route to gridPointer instead of legacy list handleKey.
+  // Keys while grid is active: ArrowDown toggles Hebrew/Greek, Enter opens catalog function menu.
   h.calls.length = 0;
   let prevented = 0;
   const key = (code) => ({ code, preventDefault() { prevented++; } });
   h.instance.onKeyUp(key('ArrowDown'));
   h.instance.onKeyUp(key('Enter'));
   assert.equal(prevented, 2);
-  assert.deepEqual(h.calls, []);
-  assert.deepEqual(h.gridEvents.slice(-2), [['toggleTestament'], ['confirm']]);
+  assert.deepEqual(h.calls, [['openCatalogMenu']]);
+  assert.deepEqual(h.gridEvents.slice(-1), [['toggleTestament']]);
 
   // Opening chapter grid scrolls on ArrowDown; hiding stops gridPointer.
   onChange({ module: 'bible', screen: 'chapters', mode: 'library-list', searchActive: false, viewportEditing: false });

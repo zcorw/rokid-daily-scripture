@@ -283,25 +283,25 @@ export function hitTestGridScene(scene, x, y, scrollY = 0) {
 export function formatGridFooter(scene, target, paused = false) {
   const isJa = scene?.lang === 'ja';
   const right = paused
-    ? (isJa ? 'タップ再開' : '单击继续')
+    ? (isJa ? 'タップMenu' : '单击菜单')
     : (scene && scene.maxScrollY > 0
-      ? (isJa ? '端スクロール · 確定' : '边缘滚动 · 单击确认')
-      : (isJa ? 'タップ確定' : '单击确认 · 滑动切页'));
+      ? (isJa ? '端スクロール · Menu' : '边缘滚动 · 单击菜单')
+      : (isJa ? '0.8秒選択 · Menu' : '0.8秒选定 · 单击菜单'));
 
   if (!target) {
     if (paused) {
-      return { left: isJa ? 'ポインタ一時停止中' : '指针已暂停，单击继续', right };
+      return { left: isJa ? 'ポインタ一時停止中' : '指针已暂停，单击菜单', right };
     }
     if (scene && scene.maxScrollY > 0) {
       return {
-        left: isJa ? '上下端でスクロールできます' : '指针移到上/下绿带可滚动',
+        left: isJa ? '上下端でスクロール · 0.8秒で選択' : '指针移到上/下绿带可滚动',
         right,
       };
     }
     return {
       left: scene?.screen === 'chapters'
-        ? (isJa ? '頭を動かして章を選択' : '转头选择章节 · 双击返回')
-        : (isJa ? '頭を動かして書を選択' : '转头移动指针选择书卷'),
+        ? (isJa ? '0.8秒注視で章を選択 · 戻るで一覧' : '注视0.8秒选章 · 单击打开功能页')
+        : (isJa ? '0.8秒注視で選択 · 長押しで言語切替' : '注视0.8秒选中 · 单击打开功能页'),
       right,
     };
   }
@@ -369,8 +369,9 @@ export function initialGridData() {
     gridShowScrollbar: false,
     gridThumbHeight: 0,
     gridThumbTop: 0,
-    gridFooterLeft: '转头移动指针选择书卷',
-    gridFooterRight: '单击确认 · 滑动切页',
+    gridDwellWidth: 0,
+    gridFooterLeft: '注视0.8秒选中 · 单击打开功能页',
+    gridFooterRight: '0.8秒选定 · 单击菜单',
     pointerX: 240,
     pointerY: 176,
     pointerVisible: false,
@@ -407,12 +408,14 @@ export function createBibleGridController({
   let edgeDir = 0;
   let edgeEnteredAt = 0;
   let lastReadingMs = null;
+  let dwellSuspended = false;
 
   let activeId = '';
   let lastEmitMs = -Infinity;
   let lastEmittedX = -1;
   let lastEmittedY = -1;
   let lastEmittedScroll = -1;
+  let lastEmittedDwell = -1;
   let lastEmittedEdgeKey = '';
   let lastSceneKey = '';
 
@@ -431,10 +434,14 @@ export function createBibleGridController({
 
   function buildFramePatch(force = false, nowMs = null) {
     if (!scene) return null;
-    const snap = pointer ? pointer.snapshot() : { x: Math.round(scene.viewportWidth / 2), y: Math.round(scene.viewportHeight / 2) };
+    const snap = pointer ? pointer.snapshot() : { x: Math.round(scene.viewportWidth / 2), y: Math.round(scene.viewportHeight / 2), progress: 0 };
     const px = Math.round(snap.x);
     const py = Math.round(snap.y);
     const sy = Math.round(scrollY);
+    const maxBarW = Math.max(100, scene.viewportWidth - 24);
+    const dwellWidth = (!dwellSuspended && active && !paused && snap.progress > 0)
+      ? Math.min(maxBarW, Math.round(maxBarW * snap.progress))
+      : 0;
     const canUp = scrollY > 1;
     const canDown = scrollY < scene.maxScrollY - 1;
     const topEngaged = canUp && edgeDir === -1;
@@ -443,7 +450,8 @@ export function createBibleGridController({
 
     if (!force && nowMs !== null && nowMs - lastEmitMs < frameThrottleMs
       && Math.abs(px - lastEmittedX) < 2 && Math.abs(py - lastEmittedY) < 2
-      && sy === lastEmittedScroll && edgeKey === lastEmittedEdgeKey) {
+      && sy === lastEmittedScroll && Math.abs(dwellWidth - lastEmittedDwell) < 8
+      && edgeKey === lastEmittedEdgeKey) {
       return null;
     }
 
@@ -451,6 +459,7 @@ export function createBibleGridController({
     lastEmittedX = px;
     lastEmittedY = py;
     lastEmittedScroll = sy;
+    lastEmittedDwell = dwellWidth;
     lastEmittedEdgeKey = edgeKey;
 
     const target = findTarget(activeId);
@@ -477,6 +486,7 @@ export function createBibleGridController({
       gridEdgeTopEngaged: topEngaged,
       gridEdgeBottomEngaged: bottomEngaged,
       gridThumbTop: thumbTop,
+      gridDwellWidth: dwellWidth,
       gridFooterLeft: footer.left,
       gridFooterRight: footer.right,
     };
@@ -524,10 +534,18 @@ export function createBibleGridController({
     };
   }
 
+  function setDwellSuspended(suspended) {
+    const next = Boolean(suspended);
+    if (next === dwellSuspended) return;
+    dwellSuspended = next;
+    if (pointer) pointer.configure({ autoClick: !dwellSuspended });
+  }
+
   function updateEdgeScroll(nowMs) {
     if (!scene || !pointer || scene.maxScrollY <= 0) {
       edgeDir = 0;
       lastReadingMs = nowMs;
+      setDwellSuspended(false);
       return false;
     }
     const dtSec = lastReadingMs !== null && nowMs > lastReadingMs
@@ -553,7 +571,10 @@ export function createBibleGridController({
       edgeEnteredAt = nowMs;
     }
 
-    if (dir !== 0 && nowMs - edgeEnteredAt >= edgeLeadInMs && dtSec > 0) {
+    const engaging = dir !== 0 && nowMs - edgeEnteredAt >= edgeLeadInMs;
+    setDwellSuspended(engaging);
+
+    if (engaging && dtSec > 0) {
       const minSpeed = maxScrollSpeed * 0.28;
       const speed = minSpeed + (maxScrollSpeed - minSpeed) * (depth * depth);
       const next = Math.max(0, Math.min(scene.maxScrollY, scrollY + dir * speed * dtSec));
@@ -603,12 +624,13 @@ export function createBibleGridController({
 
   function ensurePointer(width, height) {
     const key = `${width}:${height}`;
-    if (pointer && pointerBoundsKey === key) return;
+    if (pointer && pointerBoundsKey === key) return false;
     if (pointer) {
       try { pointer.destroy(); } catch { /* ignore */ }
       pointer = null;
     }
     pointerBoundsKey = key;
+    dwellSuspended = false;
     const pad = 5;
     pointer = createHeadPointer({
       bounds: {
@@ -617,7 +639,7 @@ export function createBibleGridController({
         width: Math.max(10, width - pad * 2),
         height: Math.max(10, height - pad * 2),
       },
-      autoClick: false,
+      autoClick: true,
       activationDelayMs: 0,
       dwellMs: 800,
       sensorFactory,
@@ -661,12 +683,14 @@ export function createBibleGridController({
         if (patch) emit(patch);
       },
     });
+    return true;
   }
 
   function stopPointer() {
     edgeDir = 0;
     lastReadingMs = null;
     activeId = '';
+    setDwellSuspended(false);
     if (pointer) {
       try { pointer.stop(); } catch { /* ignore */ }
     }
@@ -738,8 +762,8 @@ export function createBibleGridController({
       activeId = '';
     }
 
-    ensurePointer(scene.viewportWidth, scene.viewportHeight);
-    if (enteringGrid || paused) {
+    const recreated = ensurePointer(scene.viewportWidth, scene.viewportHeight);
+    if (enteringGrid || paused || recreated) {
       paused = false;
       pointer.center();
       const started = pointer.start();
