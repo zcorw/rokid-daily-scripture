@@ -22,8 +22,10 @@
     "kv:import:remote": "wrangler kv bulk put data/kv-bulk.bilingual.json --binding SCRIPTURE_KV --remote --config wrangler.local.production.jsonc",
     "dev": "wrangler dev --local --config wrangler.local.jsonc --persist-to .wrangler/state --ip 127.0.0.1 --port 8787",
     "kv:import:local": "wrangler kv bulk put data/kv-bulk.bilingual.json --binding SCRIPTURE_KV --local --config wrangler.local.jsonc --persist-to .wrangler/state",
+    "dochub:sync": "node scripts/sync-dochub-sdk.mjs",
+    "dochub:check": "node scripts/sync-dochub-sdk.mjs --check",
     "build": "npm run agent:build",
-    "prebuild": "rokid-head-control sync && rokid-ink-pager sync && rokid-head-pointer sync"
+    "prebuild": "rokid-head-control sync && rokid-ink-pager sync && rokid-head-pointer sync && node scripts/sync-dochub-sdk.mjs"
   },
   "engines": {
     "node": ">=22.12.0"
@@ -31,6 +33,7 @@
   "devDependencies": {
     "@yodaos-pkg/aix-cli": "0.13.0",
     "@yodaos-pkg/ink": "0.21.1",
+    "@zcorw/dochub-sdk": "^0.2.0",
     "rokid-head-control": "^0.1.0",
     "rokid-head-pointer": "^0.3.1",
     "rokid-ink-pager": "github:zcorw/rokid-ink-pager",

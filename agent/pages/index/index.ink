@@ -29,6 +29,7 @@ import { createBibleDataSource } from '../../lib/bible-data-source.js';
 import { getHostViewport, highlightLineFields, lineFields } from '../../lib/agent-layout.js';
 import { createCitationHeadTrigger } from '../../lib/citation-head-trigger.js';
 import { createBibleGridController, initialGridData } from '../../lib/bible-grid-pointer.js';
+import { createDocHubClient } from '../../lib/dochub-client.js';
 
 export default {
   data: {
@@ -38,7 +39,11 @@ export default {
     hasCitation: false, citationLabel: '', canAdjustViewport: true, viewportEditing: false,
     viewportHeight: 352, viewportTop: 0, menuStart: 0, menuEnd: 8, canExit: true,
     bookSearchVisible: false, historyVisible: false, searchFocused: false, historyFocused: false, searchText: '',
-    canChooseEdition: false, editionTitle: '', dailyIndex: 1,
+    canChooseEdition: false, editionTitle: '', canClipNotion: false,
+    clipIndex: -1, dailyIndex: 1, viewportIndex: 2, notionBindIndex: -1, exitIndex: 3,
+    notionBound: false, notionTargetTitle: '', notionPersistence: 'session',
+    pairingCode: '', pairingStatus: '', pairingError: '',
+    clipSummary: '', clipConfirmIndex: 0,
     hasRecent: false, languageLabel: '', selectedLanguage: '', languagePersistence: 'session', notice: '',
     ...initialGridData(),
   },
@@ -93,6 +98,7 @@ export default {
     });
     this.experience = createLibraryExperience({
       hostViewport, enableViewport: true,
+      dochubClient: createDocHubClient({ config }),
       ...createBibleDataSource({ config, bilingualPrefetch: true }),
       readRecord: createDataSource({ config, records, bilingualPrefetch: true }), config,
       onExit: () => this.exitAgent(),
@@ -186,6 +192,11 @@ export default {
   onChooseCitation() { if (this.experience) this.experience.chooseCitation(); },
   onChooseRecent() { if (this.experience) this.experience.chooseRecent(); },
   onChooseEdition() { if (this.experience) this.experience.chooseEdition(); },
+  onChooseNotionClip() { if (this.experience) this.experience.chooseNotionClip(); },
+  onChooseNotionBinding() { if (this.experience) this.experience.chooseNotionBinding(); },
+  onConfirmClipSave() { if (this.experience) this.experience.confirmClipSave(); },
+  onContinueClipSelect() { if (this.experience) this.experience.continueClipSelect(); },
+  onCancelClipSelect() { if (this.experience) this.experience.cancelClipSelect(); },
   onChooseLanguage() { if (this.experience) this.experience.chooseLanguage(); },
   onChooseViewport() { if (this.experience) this.experience.chooseViewport(); },
   onReturnDaily() { if (this.experience) this.experience.returnDaily(); },
@@ -283,10 +294,14 @@ export default {
         line14Pre="{{line14Pre}}" line14Hl="{{line14Hl}}" line14Post="{{line14Post}}"
         line15Pre="{{line15Pre}}" line15Hl="{{line15Hl}}" line15Post="{{line15Post}}"
         line16Pre="{{line16Pre}}" line16Hl="{{line16Hl}}" line16Post="{{line16Post}}"
-        canChooseEdition="{{canChooseEdition}}" editionTitle="{{editionTitle}}" dailyIndex="{{dailyIndex}}"
+        canChooseEdition="{{canChooseEdition}}" editionTitle="{{editionTitle}}"
+        canClipNotion="{{canClipNotion}}" clipIndex="{{clipIndex}}" dailyIndex="{{dailyIndex}}" viewportIndex="{{viewportIndex}}" notionBindIndex="{{notionBindIndex}}" exitIndex="{{exitIndex}}"
+        notionBound="{{notionBound}}" notionTargetTitle="{{notionTargetTitle}}" notionPersistence="{{notionPersistence}}"
+        pairingCode="{{pairingCode}}" pairingStatus="{{pairingStatus}}" pairingError="{{pairingError}}"
+        clipSummary="{{clipSummary}}" clipConfirmIndex="{{clipConfirmIndex}}"
         choiceIndex="{{choiceIndex}}" hasCitation="{{hasCitation}}" citationLabel="{{citationLabel}}" canAdjustViewport="{{canAdjustViewport}}" viewportEditing="{{viewportEditing}}" menuStart="{{menuStart}}" menuEnd="{{menuEnd}}" canExit="{{canExit}}" hasRecent="{{hasRecent}}" languageLabel="{{languageLabel}}" notice="{{notice}}"
         bookSearchVisible="{{bookSearchVisible}}" historyVisible="{{historyVisible}}" searchFocused="{{searchFocused}}" historyFocused="{{historyFocused}}" searchText="{{searchText}}"
-        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchooserecent="onChooseRecent" bindchooseedition="onChooseEdition" bindchooselanguage="onChooseLanguage" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindopenhistory="onOpenHistory" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
+        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchooserecent="onChooseRecent" bindchooseedition="onChooseEdition" bindchoosenotionclip="onChooseNotionClip" bindchoosenotionbinding="onChooseNotionBinding" bindconfirmclipsave="onConfirmClipSave" bindcontinueclipselect="onContinueClipSelect" bindcancelclipselect="onCancelClipSelect" bindchooselanguage="onChooseLanguage" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindopenhistory="onOpenHistory" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
     </view>
   </view>
 </page>

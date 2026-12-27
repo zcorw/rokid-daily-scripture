@@ -8,6 +8,7 @@ import { createVoiceDateInput } from './voice-date-input.js';
 import { searchBooks } from './book-search.js';
 import { createViewportSettings, resolveViewportBox } from './viewport-settings.js';
 import { createViewportEditor, pageIndexForOffset } from './ink-pager.js';
+import { createIdempotencyKey, formatVerseSelectionLabel } from './dochub-client.js';
 
 const editionKey = (language) => 'rokid-daily-scripture.bible.edition.' + language;
 const otherLanguage = (language) => language === 'ja' ? 'zh-CN' : 'ja';
@@ -22,8 +23,8 @@ const PREFERENCE_KEY = 'rokid-daily-scripture.language';
 
 /** Host-independent module navigation. Full Bible content stays in Cloudflare. */
 export function createLibraryExperience({ readEditions, readBooks, readChapter, onChange, config = {},
-  setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout, selectionTimeoutMs = 8000,
-  preferenceStore, layout, hostViewport, enableViewport = false, createVoiceInput = createVoiceDateInput, onExit, ...dailyOptions }) {
+  setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout, selectionTimeoutMs = 8000, pairingPollIntervalMs = 2500,
+  preferenceStore, layout, hostViewport, enableViewport = false, createVoiceInput = createVoiceDateInput, dochubClient = null, onExit, ...dailyOptions }) {
   let host = hostViewport && Number.isFinite(hostViewport.width) && Number.isFinite(hostViewport.height)
     ? { width: Math.floor(hostViewport.width), height: Math.floor(hostViewport.height) }
     : getHostViewport();
@@ -54,11 +55,14 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
   let choiceIndex = 0, notice = '', retry = null, errorReturn = 'reading';
   const catalogs = {}, preferred = {};
   const canChooseEdition = typeof readEditions === 'function';
-  const dailyIndex = canChooseEdition ? 2 : 1;
+  const canClipNotion = Boolean(dochubClient && typeof dochubClient.isConfigured === 'function' && dochubClient.isConfigured());
   let currentEdition = null, editions = [], editionIndex = 0, choosingEdition = false;
   let reflowOffset = null;
   let searchActive = false, headerFocus = '', searchText = '', searchVoice = null, searchVoiceToken = 0;
   let highlightedVerses = new Set(), cameFromDaily = false;
+  let clipCursorVerse = null, clipSelectedVerses = new Set(), clipOriginPage = 0, clipIdempotencyKey = '', clipConfirmIndex = 0;
+  let pairingCode = '', pairingPollToken = '', pairingTimer = null, pairingAfterAction = '', pairingStatus = '', pairingError = '';
+  let bindingChoiceIndex = 0;
   const history = createReadingHistory({ preferenceStore, now: dailyOptions.now });
   let store = preferenceStore;
   if (store === undefined) {
@@ -85,7 +89,64 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     }
   }
   const hasExit = typeof onExit === 'function';
-  const bibleMenuTotal = dailyIndex + 1 + Number(hasViewport) + Number(hasExit);
+  function getBibleMenuLayout() {
+    let idx = 1; // 0 is language
+    const editionIdx = canChooseEdition ? idx++ : -1;
+    const clipIdx = (canClipNotion && screen === 'chapter' && chapter) ? idx++ : -1;
+    const dailyIdx = idx++;
+    const viewportIdx = hasViewport ? idx++ : -1;
+    const notionBindIdx = canClipNotion ? idx++ : -1;
+    const exitIdx = hasExit ? idx++ : -1;
+    return { editionIdx, clipIdx, dailyIdx, viewportIdx, notionBindIdx, exitIdx, total: idx };
+  }
+  function clearPairingTimer() { if (pairingTimer !== null) { clearTimeoutFn(pairingTimer); pairingTimer = null; } }
+  function resetClipState() { clipCursorVerse = null; clipSelectedVerses = new Set(); clipIdempotencyKey = ''; clipConfirmIndex = 0; }
+  function selectableVerses() {
+    const all = (chapterDisplay?.verses || []).filter((item) => item.kind !== 'omitted' && typeof item.text === 'string' && item.text.length > 0);
+    const numbered = all.filter((item) => item.verse >= 1);
+    return numbered.length ? numbered : all;
+  }
+  function selectedVerseObjects() {
+    if (!clipSelectedVerses.size) return [];
+    return selectableVerses().filter((item) => clipSelectedVerses.has(item.verse));
+  }
+  function clipHighlightRanges() {
+    const list = selectableVerses();
+    const ranges = [];
+    for (const item of list) {
+      const isSelected = clipSelectedVerses.has(item.verse);
+      const isCursor = mode === 'clip-select' && item.verse === clipCursorVerse;
+      if (!isSelected && !isCursor) continue;
+      if (!isCursor) {
+        ranges.push({ start: item.start_utf16, end: item.end_utf16 });
+        continue;
+      }
+      const displaySlice = chapterDisplay?.text ? chapterDisplay.text.slice(item.start_utf16, item.end_utf16) : '';
+      const badgeMatch = displaySlice.match(/^\[\d+\]\s*/);
+      const badgeLen = badgeMatch ? badgeMatch[0].length : Math.min(3, item.end_utf16 - item.start_utf16);
+      if (isSelected) {
+        // Flip the [N] badge off while keeping the verse body inverted so the cursor stays obvious on selected verses.
+        if (item.start_utf16 + badgeLen < item.end_utf16) {
+          ranges.push({ start: item.start_utf16 + badgeLen, end: item.end_utf16 });
+        } else {
+          ranges.push({ start: item.start_utf16, end: item.end_utf16 });
+        }
+      } else {
+        // Highlight only the [N] badge on an unselected verse under the cursor.
+        ranges.push({ start: item.start_utf16, end: Math.min(item.end_utf16, item.start_utf16 + Math.max(1, badgeLen)) });
+      }
+    }
+    return ranges;
+  }
+  function ensureVerseVisible(verseNum) {
+    if (!chapterDisplay || !pages.length) return;
+    const page = pages[pageIndex];
+    const target = chapterDisplay.verses.find((item) => item.verse === verseNum);
+    if (!target) return;
+    if (!page || target.end_utf16 <= page.start_utf16 || target.start_utf16 >= page.end_utf16) {
+      pageIndex = displayPageIndexForVerse(chapterDisplay, verseNum);
+    }
+  }
   const daily = createReadingExperience({ ...dailyOptions, config, preferenceStore, layout: currentLayout,
     setTimeoutFn, clearTimeoutFn, selectionTimeoutMs,
     onOpenCitation: openCitation,
@@ -122,7 +183,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
   }
   function openViewportSettings(origin = module) {
     if (disposed || !visible || !hasViewport) return;
-    clearTimer(); cancelBookVoice();
+    clearTimer(); clearPairingTimer(); cancelBookVoice();
     viewportOrigin = origin;
     if (origin === 'daily') daily.hide();
     else if (mode === 'bible-menu') mode = screen === 'chapter' ? 'reading' : 'library-list';
@@ -216,26 +277,66 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       section = `${chapter?.chapter || ''}章 · ${languageLabel(lang)} ${pageIndex + 1}/${pages.length || '—'}`;
       const currentPage = pages[pageIndex];
       lines = (currentPage?.lines || []).map((line) => line.replace(/(?:\r\n|\r|\n)$/, ''));
-      if (mode === 'reading' && chapterDisplay && currentPage && highlightedVerses.size) {
+      if ((mode === 'clip-select' || mode === 'clip-confirm' || mode === 'clip-saving' || mode === 'clip-error') && chapterDisplay && currentPage) {
+        hlFields = highlightLineFields(currentPage.lines, currentPage.start_utf16, clipHighlightRanges());
+      } else if (mode === 'reading' && chapterDisplay && currentPage && highlightedVerses.size) {
         const ranges = chapterDisplay.verses
           .filter((item) => highlightedVerses.has(item.verse))
           .map((item) => ({ start: item.start_utf16, end: item.end_utf16 }));
         hlFields = highlightLineFields(currentPage.lines, currentPage.start_utf16, ranges);
       }
     }
+    const selVerses = selectedVerseObjects();
+    const selNums = selVerses.map((item) => item.verse);
+    const clipRange = formatVerseSelectionLabel(selNums);
+    const clipSummary = (clipRange && chapter)
+      ? `${shortTitle(book?.name || '', 8)} ${chapter.chapter}:${shortTitle(clipRange, 14)}（共${selVerses.length}节）`
+      : '';
     if (screen === 'books' && mode === 'library-list' && notice) title = notice;
     if (mode === 'bible-menu') { title = '阅读选项'; section = ''; }
-    else if (mode === 'book-search-listening') { title = '语音搜索书名'; section = '中文语音'; }
+    else if (mode === 'clip-select') {
+      const cursorSelected = clipCursorVerse !== null && clipSelectedVerses.has(clipCursorVerse);
+      if (selVerses.length > 0) {
+        title = `已选 ${shortTitle(clipRange, 12)}（${selVerses.length}节）`;
+        section = `第${clipCursorVerse ?? ''}节${cursorSelected ? '✓' : ''} · 双击提交`;
+      } else {
+        title = `摘录选节 · 第${clipCursorVerse ?? ''}节`;
+        section = '单击勾选 · 双击退出';
+      }
+    } else if (mode === 'clip-confirm') {
+      title = `确认摘录 · ${shortTitle(book?.name || '', 6)} ${chapter?.chapter || ''}:${shortTitle(clipRange, 10)}`;
+      section = `共${selVerses.length}节`;
+    } else if (mode === 'clip-saving') {
+      title = '正在摘录到 Notion'; section = '';
+    } else if (mode === 'clip-error') {
+      title = '摘录未完成'; section = '';
+    } else if (mode === 'notion-pairing') {
+      title = '绑定 Notion（DocHub）'; section = pairingCode ? '10分钟内有效' : '';
+    } else if (mode === 'notion-binding') {
+      title = 'Notion 绑定设置'; section = dochubClient?.isBound() ? '已绑定' : '未绑定';
+    } else if (mode === 'book-search-listening') { title = '语音搜索书名'; section = '中文语音'; }
     else if (mode === 'book-search-loading') { title = '匹配书卷'; section = ''; }
     else if (mode === 'book-search-error' || mode === 'book-search-empty') { title = '书名未确认'; section = ''; }
     else if (mode === 'reading' && notice) title = notice;
-    const bounds = menuWindow(bibleMenuTotal, choiceIndex, effectiveBox.height);
+    const menuLayout = getBibleMenuLayout();
+    const bindingCount = dochubClient?.isBound() ? 3 : 2;
+    const activeMenuTotal = mode === 'notion-binding' ? bindingCount : menuLayout.total;
+    const activeChoice = mode === 'notion-binding' ? bindingChoiceIndex : choiceIndex;
+    const bounds = menuWindow(activeMenuTotal, activeChoice, effectiveBox.height);
+    const notionBinding = canClipNotion ? dochubClient.getBinding() : null;
     onChange({ module: 'bible', mode, screen, dateLabel: title, sectionLabel: section,
       selectedLanguage: lang, languageLabel: languageLabel(lang), languagePersistence: persistence,
       ...lineFields(lines), ...hlFields, rowCount: currentLayout.lines,
-      listRow: selectedRow, choiceIndex, notice, statusLabel: '',
+      listRow: selectedRow, choiceIndex: activeChoice, notice, statusLabel: '',
       editionId: currentEdition?.edition_id || '', editionTitle: shortTitle(currentEdition?.title || '', 16),
-      canChooseEdition, dailyIndex,
+      canChooseEdition, canClipNotion,
+      clipIndex: menuLayout.clipIdx, dailyIndex: menuLayout.dailyIdx,
+      viewportIndex: menuLayout.viewportIdx, notionBindIndex: menuLayout.notionBindIdx, exitIndex: menuLayout.exitIdx,
+      notionBound: Boolean(notionBinding),
+      notionTargetTitle: shortTitle(notionBinding?.targetTitle || '', 12),
+      notionPersistence: canClipNotion ? dochubClient.getPersistence() : 'session',
+      pairingCode, pairingStatus, pairingError,
+      clipCursorVerse, clipSelectedVerses: selNums, clipSummary, clipConfirmIndex,
       hasCitation: false, citationLabel: '', canAdjustViewport: hasViewport, canExit: hasExit,
       hostWidth: host.width, viewportHeight: effectiveBox.height, viewportTop: effectiveBox.top, viewportEditing: false,
       ...bounds,
@@ -566,14 +667,14 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
   }
   function returnDaily() {
     if (disposed || !visible) return;
-    generation++; clearTimer(); cancelBookVoice(); searchActive = false; cameFromDaily = false; highlightedVerses = new Set();
+    generation++; clearTimer(); clearPairingTimer(); cancelBookVoice(); resetClipState(); searchActive = false; cameFromDaily = false; highlightedVerses = new Set();
     module = 'daily'; notice = ''; retry = null;
     daily.show();
     if (dailyState.selectedLanguage !== lang) return daily.switchLanguage(lang);
   }
   function requestExit() {
     if (disposed || !visible || !hasExit) return;
-    generation++; clearTimer(); cancelBookVoice();
+    generation++; clearTimer(); clearPairingTimer(); cancelBookVoice(); resetClipState();
     if (mode === 'bible-menu') { mode = screen === 'chapter' ? 'reading' : 'library-list'; emit(); }
     return onExit();
   }
@@ -582,6 +683,156 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     if (disposed || !visible || viewportEditor.isActive() || module !== 'bible') return false;
     if (mode !== 'library-list' || (screen !== 'books' && screen !== 'chapters')) return false;
     openMenu();
+    return true;
+  }
+  async function startNotionPairing(afterAction = 'bind-only', initialNotice = '') {
+    if (disposed || !visible || !canClipNotion || module !== 'bible') return false;
+    clearTimer(); clearPairingTimer(); cancelBookVoice();
+    const token = ++generation;
+    pairingAfterAction = afterAction;
+    pairingCode = ''; pairingPollToken = '';
+    pairingStatus = '正在获取绑定短码…'; pairingError = '';
+    notice = initialNotice;
+    mode = 'notion-pairing';
+    emit();
+    try {
+      const started = await dochubClient.startPairing('Rokid Glasses');
+      if (!active(token) || mode !== 'notion-pairing') return false;
+      pairingCode = started.shortCode;
+      pairingPollToken = started.pollToken;
+      pairingStatus = '等待 PC 端确认绑定…';
+      pairingError = '';
+      emit();
+      const schedulePoll = () => {
+        clearPairingTimer();
+        pairingTimer = setTimeoutFn(async () => {
+          pairingTimer = null;
+          if (!active(token) || mode !== 'notion-pairing' || !pairingPollToken) return;
+          try {
+            const polled = await dochubClient.pollPairing(pairingPollToken);
+            if (!active(token) || mode !== 'notion-pairing') return;
+            if (polled?.status === 'confirmed') {
+              const title = shortTitle(polled.targetTitle || dochubClient.getBinding()?.targetTitle || 'Notion', 10);
+              pairingCode = ''; pairingPollToken = ''; pairingStatus = ''; pairingError = '';
+              if (pairingAfterAction === 'retry-save' && clipSelectedVerses.size > 0) {
+                notice = `已绑定：${title}`;
+                await saveNotionClip();
+              } else if (pairingAfterAction === 'clip' && screen === 'chapter' && chapter) {
+                startNotionClip(`已绑定：${title}`);
+              } else {
+                mode = screen === 'chapter' ? 'reading' : 'library-list';
+                notice = `已绑定：${title}`;
+                emit();
+              }
+              return;
+            }
+            if (polled?.status === 'expired') {
+              pairingCode = ''; pairingPollToken = '';
+              pairingStatus = '';
+              pairingError = '短码已过期，单击重新获取';
+              emit();
+              return;
+            }
+            schedulePoll();
+          } catch (error) {
+            if (!active(token) || mode !== 'notion-pairing') return;
+            pairingCode = ''; pairingPollToken = '';
+            pairingStatus = '';
+            pairingError = error?.message || '检查绑定状态失败，单击重试';
+            emit();
+          }
+        }, pairingPollIntervalMs);
+      };
+      schedulePoll();
+      return true;
+    } catch (error) {
+      if (!active(token)) return false;
+      pairingCode = ''; pairingPollToken = '';
+      pairingStatus = '';
+      pairingError = error?.message || '获取配对短码失败，单击重试';
+      emit();
+      return false;
+    }
+  }
+  function startNotionClip(initialNotice = '') {
+    if (disposed || !visible || !canClipNotion || module !== 'bible' || screen !== 'chapter' || !chapter) return false;
+    clearTimer(); clearPairingTimer();
+    if (!dochubClient.isBound()) {
+      return startNotionPairing('clip', initialNotice);
+    }
+    const list = selectableVerses();
+    if (!list.length) {
+      mode = 'reading'; notice = '本章没有可摘录的经文'; emit(); return false;
+    }
+    clipOriginPage = pageIndex;
+    const currentPage = pages[pageIndex];
+    const onPage = currentPage
+      ? list.find((item) => item.end_utf16 > currentPage.start_utf16 && item.start_utf16 < currentPage.end_utf16)
+      : null;
+    const first = onPage || list[0];
+    clipCursorVerse = first.verse;
+    clipSelectedVerses = new Set();
+    clipIdempotencyKey = '';
+    clipConfirmIndex = 0;
+    notice = initialNotice;
+    mode = 'clip-select';
+    ensureVerseVisible(clipCursorVerse);
+    emit();
+    return true;
+  }
+  async function saveNotionClip() {
+    if (disposed || !visible || !canClipNotion || module !== 'bible' || screen !== 'chapter' || !chapter) return false;
+    const verses = selectedVerseObjects();
+    if (!verses.length) {
+      mode = 'clip-select'; emit(); return false;
+    }
+    clearTimer(); clearPairingTimer();
+    const token = ++generation;
+    const verseNums = verses.map((item) => item.verse);
+    const lo = verseNums[0];
+    const hi = verseNums[verseNums.length - 1];
+    const rangeLabel = formatVerseSelectionLabel(verseNums);
+    if (!clipIdempotencyKey) {
+      clipIdempotencyKey = createIdempotencyKey(`b${chapter.book_id}c${chapter.chapter}n${verses.length}`);
+    }
+    mode = 'clip-saving'; notice = ''; emit();
+    try {
+      const result = await dochubClient.appendBibleClip({
+        bookName: currentBook()?.name || `书卷 ${chapter.book_id}`,
+        chapter: chapter.chapter,
+        startVerse: lo,
+        endVerse: hi,
+        verses,
+        editionTitle: currentEdition?.title || '',
+        lang,
+        idempotencyKey: clipIdempotencyKey,
+      });
+      if (!active(token)) return false;
+      resetClipState();
+      pageIndex = Math.max(0, Math.min(pages.length - 1, clipOriginPage));
+      mode = 'reading';
+      const target = result?.targetTitle ? `（${shortTitle(result.targetTitle, 8)}）` : '';
+      notice = `已摘录 ${chapter.chapter}:${rangeLabel}${target}`;
+      emit();
+      return true;
+    } catch (error) {
+      if (!active(token)) return false;
+      if (error?.isDeviceRevoked || error?.code === 'NOT_BOUND') {
+        return startNotionPairing('retry-save', '绑定已失效，请重新配对');
+      }
+      mode = 'clip-error';
+      notice = error?.message || '摘录到 Notion 失败，请重试';
+      emit();
+      return false;
+    }
+  }
+  function openNotionBinding() {
+    if (disposed || !visible || !canClipNotion || module !== 'bible') return false;
+    clearTimer(); clearPairingTimer();
+    bindingChoiceIndex = 0;
+    notice = '';
+    mode = 'notion-binding';
+    emit();
     return true;
   }
   function activate() {
@@ -598,13 +849,65 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (id === currentEdition?.edition_id) return cancelEdition();
       return switchBibleText(lang, id);
     }
+    if (mode === 'clip-saving') return;
+    if (mode === 'clip-select') {
+      if (clipCursorVerse === null) return;
+      if (clipSelectedVerses.has(clipCursorVerse)) clipSelectedVerses.delete(clipCursorVerse);
+      else clipSelectedVerses.add(clipCursorVerse);
+      clipIdempotencyKey = '';
+      notice = '';
+      emit();
+      return;
+    }
+    if (mode === 'clip-confirm') {
+      if (clipConfirmIndex === 0) return saveNotionClip();
+      if (clipConfirmIndex === 1) {
+        mode = 'clip-select';
+        notice = '';
+        emit();
+        return;
+      }
+      resetClipState();
+      pageIndex = Math.max(0, Math.min(pages.length - 1, clipOriginPage));
+      mode = 'reading';
+      notice = '';
+      emit();
+      return;
+    }
+    if (mode === 'clip-error') return saveNotionClip();
+    if (mode === 'notion-pairing') {
+      if (pairingError || !pairingCode) return startNotionPairing(pairingAfterAction || 'bind-only');
+      return;
+    }
+    if (mode === 'clip-confirm') {
+      clipConfirmIndex = (clipConfirmIndex + delta + 3) % 3;
+      emit();
+      return;
+    }
+    if (mode === 'notion-binding') {
+      const bound = Boolean(dochubClient?.isBound());
+      if (bindingChoiceIndex === 0) return startNotionPairing('bind-only');
+      if (bound && bindingChoiceIndex === 1) {
+        dochubClient.clearBinding();
+        bindingChoiceIndex = 0;
+        notice = '已清除本机 Notion 绑定';
+        emit();
+        return;
+      }
+      mode = screen === 'chapter' ? 'reading' : 'library-list';
+      notice = '';
+      emit();
+      return;
+    }
     if (mode === 'bible-menu') {
+      const menuLayout = getBibleMenuLayout();
       if (choiceIndex === 0) return switchBibleText();
-      if (canChooseEdition && choiceIndex === 1) return chooseEdition();
-      if (choiceIndex === dailyIndex) return returnDaily();
-      if (hasViewport && choiceIndex === dailyIndex + 1) return openViewportSettings('bible');
-      const exitIdx = dailyIndex + 1 + (hasViewport ? 1 : 0);
-      if (hasExit && choiceIndex === exitIdx) return requestExit();
+      if (canChooseEdition && choiceIndex === menuLayout.editionIdx) return chooseEdition();
+      if (canClipNotion && choiceIndex === menuLayout.clipIdx) return startNotionClip();
+      if (choiceIndex === menuLayout.dailyIdx) return returnDaily();
+      if (hasViewport && choiceIndex === menuLayout.viewportIdx) return openViewportSettings('bible');
+      if (canClipNotion && choiceIndex === menuLayout.notionBindIdx) return openNotionBinding();
+      if (hasExit && choiceIndex === menuLayout.exitIdx) return requestExit();
       return;
     }
     if (screen === 'books') {
@@ -623,7 +926,28 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
   function navigate(delta) {
     if (viewportEditor.isActive()) { viewportEditor.step(delta); return; }
     if (mode.startsWith('book-search-')) return;
-    if (mode === 'bible-loading') return;
+    if (mode === 'bible-loading' || mode === 'clip-saving' || mode === 'notion-pairing' || mode === 'clip-error') return;
+    if (mode === 'clip-select') {
+      const list = selectableVerses();
+      if (!list.length) return;
+      const idx = Math.max(0, list.findIndex((item) => item.verse === clipCursorVerse));
+      const next = list[Math.max(0, Math.min(list.length - 1, idx + delta))];
+      clipCursorVerse = next.verse;
+      ensureVerseVisible(clipCursorVerse);
+      emit();
+      return;
+    }
+    if (mode === 'clip-confirm') {
+      clipConfirmIndex = (clipConfirmIndex + delta + 3) % 3;
+      emit();
+      return;
+    }
+    if (mode === 'notion-binding') {
+      const total = dochubClient?.isBound() ? 3 : 2;
+      bindingChoiceIndex = (bindingChoiceIndex + delta + total) % total;
+      emit();
+      return;
+    }
     if (mode === 'edition-list') {
       editionIndex = Math.max(0, Math.min(editions.length - 1, editionIndex + delta));
       emit(); return;
@@ -635,7 +959,8 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       mode = errorReturn; notice = ''; retry = null; emit(); return;
     }
     if (mode === 'bible-menu') {
-      choiceIndex = (choiceIndex + delta + bibleMenuTotal) % bibleMenuTotal; emit(); armMenuTimer(); return;
+      const menuLayout = getBibleMenuLayout();
+      choiceIndex = (choiceIndex + delta + menuLayout.total) % menuLayout.total; emit(); armMenuTimer(); return;
     }
     notice = '';
     if (screen === 'books') {
@@ -717,6 +1042,17 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       return false;
     },
     returnDaily, showBooks, openHistory, startBookSearch, openCitation, selectBookById, selectChapter, openCatalogMenu,
+    chooseNotionClip() { if (!viewportEditor.isActive() && module === 'bible') return startNotionClip(); },
+    chooseNotionBinding() { if (!viewportEditor.isActive() && module === 'bible') return openNotionBinding(); },
+    confirmClipSave() { if (mode === 'clip-confirm') return saveNotionClip(); },
+    continueClipSelect() { if (mode === 'clip-confirm') { mode = 'clip-select'; notice = ''; emit(); return true; } },
+    cancelClipSelect() {
+      if (mode === 'clip-confirm') {
+        resetClipState();
+        pageIndex = Math.max(0, Math.min(pages.length - 1, clipOriginPage));
+        mode = 'reading'; notice = ''; emit(); return true;
+      }
+    },
     setLayout(next) { applyLayout(next, true); },
     setHostViewport(nextHost) {
       if (disposed || !nextHost || !Number.isFinite(nextHost.width) || !Number.isFinite(nextHost.height)) return;
@@ -727,11 +1063,53 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (viewportEditor.isActive()) { viewportEditor.setHostViewport(host); return; }
       applyLayout(layoutForViewport(w, effectiveBox.height), true);
     },
-    canHandleBack() { return !disposed && visible && (viewportEditor.isActive() || mode === 'bible-menu' || choosingEdition || !(module === 'bible' && screen === 'books' && !searchActive)); },
+    canHandleBack() {
+      return !disposed && visible && (
+        viewportEditor.isActive()
+        || mode === 'bible-menu'
+        || mode === 'clip-select'
+        || mode === 'clip-confirm'
+        || mode === 'clip-saving'
+        || mode === 'clip-error'
+        || mode === 'notion-pairing'
+        || mode === 'notion-binding'
+        || choosingEdition
+        || !(module === 'bible' && screen === 'books' && !searchActive)
+      );
+    },
     handleBack() {
       if (disposed || !visible) return false;
       if (choosingEdition) { cancelEdition(); return true; }
       if (viewportEditor.isActive()) { viewportEditor.back(); return true; }
+      if (module === 'bible' && (mode === 'clip-error' || mode === 'clip-confirm')) {
+        mode = 'clip-select'; notice = ''; emit(); return true;
+      }
+      if (module === 'bible' && mode === 'clip-select') {
+        if (clipSelectedVerses.size > 0) {
+          clipConfirmIndex = 0;
+          mode = 'clip-confirm';
+          notice = '';
+          emit();
+          return true;
+        }
+        resetClipState();
+        pageIndex = Math.max(0, Math.min(pages.length - 1, clipOriginPage));
+        mode = 'reading'; notice = ''; emit(); return true;
+      }
+      if (module === 'bible' && mode === 'clip-saving') {
+        generation++; resetClipState();
+        pageIndex = Math.max(0, Math.min(pages.length - 1, clipOriginPage));
+        mode = 'reading'; notice = ''; emit(); return true;
+      }
+      if (module === 'bible' && (mode === 'notion-pairing' || mode === 'notion-binding')) {
+        generation++; clearPairingTimer();
+        pairingCode = ''; pairingPollToken = ''; pairingStatus = ''; pairingError = '';
+        if (pairingAfterAction === 'retry-save' && clipSelectedVerses.size > 0) {
+          mode = 'clip-select'; notice = ''; emit(); return true;
+        }
+        resetClipState();
+        mode = screen === 'chapter' ? 'reading' : 'library-list'; notice = ''; emit(); return true;
+      }
       if (module === 'bible' && mode === 'bible-menu') {
         clearTimer();
         mode = screen === 'chapter' ? 'reading' : 'library-list';
@@ -752,11 +1130,12 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (module === 'daily') return daily.handleKey(code);
       if (code === 'Enter') { activate(); return true; }
       if (code === 'ArrowUp' || code === 'ArrowDown') { navigate(code === 'ArrowUp' ? -1 : 1); return true; }
+      if (mode === 'clip-confirm' && (code === 'ArrowLeft' || code === 'ArrowRight')) { navigate(code === 'ArrowLeft' ? -1 : 1); return true; }
       return false;
     },
     hide() {
       if (disposed) return;
-      visible = false; generation++; clearTimer(); cancelBookVoice(); daily.hide();
+      visible = false; generation++; clearTimer(); clearPairingTimer(); cancelBookVoice(); daily.hide();
       if (viewportEditor.isActive()) {
         viewportEditor.cancel();
         effectiveBox = viewportSettings.resolve(host.height);
@@ -767,7 +1146,11 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
         books = (catalogs[lang] || []).slice(); bookIndex = 0; screen = 'books'; mode = 'library-list';
       }
       if (choosingEdition) cancelEdition();
-      if (mode === 'bible-menu') mode = screen === 'chapter' ? 'reading' : 'library-list';
+      if (['bible-menu', 'clip-select', 'clip-confirm', 'clip-saving', 'clip-error', 'notion-pairing', 'notion-binding'].includes(mode)) {
+        resetClipState();
+        pairingCode = ''; pairingPollToken = ''; pairingStatus = ''; pairingError = '';
+        mode = screen === 'chapter' ? 'reading' : 'library-list';
+      }
       // A hidden in-flight request must not leave a permanent loading screen.
       if (mode === 'bible-loading') {
         if (cameFromDaily && !chapter) { module = 'daily'; cameFromDaily = false; highlightedVerses = new Set(); }
@@ -781,6 +1164,6 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (screen === 'books' && (!books.length || booksLang !== lang)) return showBooks();
       emit();
     },
-    destroy() { if (disposed) return; disposed = true; visible = false; generation++; clearTimer(); cancelBookVoice(); daily.destroy(); books = []; pages = []; },
+    destroy() { if (disposed) return; disposed = true; visible = false; generation++; clearTimer(); clearPairingTimer(); cancelBookVoice(); resetClipState(); daily.destroy(); books = []; pages = []; },
   };
 }

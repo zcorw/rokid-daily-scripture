@@ -15,5 +15,9 @@
   ],
   "r2_buckets": [
     { "binding": "BIBLE_BUCKET", "bucket_name": "YOUR_BIBLE_R2_BUCKET" }
-  ]
+  ],
+  "vars": {
+    "DOCHUB_API_URL": "https://api.your-dochub-domain.example",
+    "DOCHUB_PROJECT_KEY": "rokid-daily-scripture"
+  }
 }
