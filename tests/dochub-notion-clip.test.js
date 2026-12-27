@@ -8,6 +8,7 @@ import {
   DocHubClientError,
   createDocHubClient,
   formatBibleClipEntry,
+  formatVerseSelectionLabel,
 } from '../agent/lib/dochub-client.js';
 import { createLibraryExperience } from '../agent/lib/library-experience.js';
 
@@ -27,6 +28,7 @@ function makeChapter(book_id = 40, number = 6) {
     '你们要先求他的国和他的义，这些东西都要加给你们了。',
     '所以，不要为明天忧虑，因为明天自有明天的忧虑。',
     '一天的难处一天当就够了。'.repeat(8),
+    '你们不要论断人，免得你们被论断。',
   ];
   let full = '';
   const verses = texts.map((value, i) => {
@@ -160,6 +162,26 @@ test('formatBibleClipEntry builds 1A/1B adaptive payload with quote blocks, fiel
   assert.equal(payload.fields['摘录日期'], '2026-12-27');
   assert.deepEqual(payload.fields['标签'], ['圣经摘录', '和合本']);
   assert.deepEqual(payload.databaseSchema, BIBLE_CLIP_DATABASE_SCHEMA);
+
+  // Discontinuous verses (e.g. 1-3, 5) format cleanly in title and quote blocks.
+  assert.equal(formatVerseSelectionLabel([1, 2, 3, 5]), '1–3, 5');
+  assert.equal(formatVerseSelectionLabel([5, 1, 3, 2, 7, 8]), '1–3, 5, 7–8');
+  const skipped = formatBibleClipEntry({
+    bookName: '创世记',
+    chapter: 1,
+    verses: [
+      { verse: 1, text: '起初，神创造天地。' },
+      { verse: 2, text: '地是空虚混沌。' },
+      { verse: 3, text: '神说：要有光，就有了光。' },
+      { verse: 5, text: '神称光为昼。' },
+    ],
+    editionTitle: '圣经（和合本）',
+    lang: 'zh-CN',
+    nowMs: Date.parse('2026-12-27T06:00:00Z'),
+    utcOffsetMinutes: 540,
+  });
+  assert.equal(skipped.title, '创世记 1:1–3, 5');
+  assert.equal(skipped.blocks[0].text, '[1] 起初，神创造天地。\n[2] 地是空虚混沌。\n[3] 神说：要有光，就有了光。\n[5] 神称光为昼。');
 });
 
 test('DocHubClient handles pairing persistence, automatic 401 refresh, and DEVICE_REVOKED cleanup', async () => {
@@ -309,45 +331,59 @@ test('library-experience supports unbound pairing, single/multi-verse selection,
   assert.equal(last().mode, 'notion-pairing');
   assert.equal(last().pairingCode, 'H8N2-9P');
 
-  // First poll pending, second poll confirms and auto-enters clip-select-start!
+  // First poll pending, second poll confirms and auto-enters clip-select!
   await runTimers();
   assert.equal(last().mode, 'notion-pairing');
   await runTimers();
-  assert.equal(last().mode, 'clip-select-start');
-  assert.equal(last().clipStartVerse, 32);
+  assert.equal(last().mode, 'clip-select');
+  assert.equal(last().clipCursorVerse, 32);
+  assert.deepEqual(last().clipSelectedVerses, []);
 
-  // Move start verse to 33, lock start, expand end verse to 34 -> Enter opens floating clip-confirm (does NOT auto-submit).
+  // Backspace with 0 verses selected exits clip-select immediately back to reading.
+  exp.handleBack();
+  assert.equal(last().mode, 'reading');
+
+  // Re-enter clip-select and toggle discontinuous verses: 32, 33, 34, skip 35, select 36 -> "32–34, 36"!
+  exp.chooseNotionClip();
+  assert.equal(last().mode, 'clip-select');
+  exp.handleKey('Enter'); // select 32
   exp.handleKey('ArrowDown');
-  assert.equal(last().clipStartVerse, 33);
-  exp.handleKey('Enter');
-  assert.equal(last().mode, 'clip-select-end');
+  exp.handleKey('Enter'); // select 33
   exp.handleKey('ArrowDown');
-  assert.equal(last().clipEndVerse, 34);
-  exp.handleKey('Enter');
-  assert.equal(last().mode, 'clip-confirm');
-  assert.equal(last().clipConfirmIndex, 0);
+  exp.handleKey('Enter'); // select 34
+  exp.handleKey('ArrowDown'); // cursor on 35 (skip!)
+  exp.handleKey('ArrowDown'); // cursor on 36
+  exp.handleKey('Enter'); // select 36
+  assert.deepEqual(last().clipSelectedVerses, [32, 33, 34, 36]);
   assert.equal(savedClips.length, 0);
 
-  // Pick "继续选节" (index 1) -> returns to clip-select-end so user can select 3+ verses (33..35)!
+  // Double-tap (Backspace) with >=1 verse selected opens floating clip-confirm dialog!
+  exp.handleBack();
+  assert.equal(last().mode, 'clip-confirm');
+  assert.equal(last().clipConfirmIndex, 0);
+  assert.match(last().clipSummary, /马太福音 6:32–34, 36（共4节）/);
+
+  // Pick "继续选节" (index 1) -> returns to clip-select, toggle 34 OFF -> "32–33, 36"!
   exp.handleKey('ArrowDown');
   assert.equal(last().clipConfirmIndex, 1);
   exp.handleKey('Enter');
-  assert.equal(last().mode, 'clip-select-end');
-  assert.equal(last().clipStartVerse, 33);
-  assert.equal(last().clipEndVerse, 34);
-  exp.handleKey('ArrowDown');
-  assert.equal(last().clipEndVerse, 35);
+  assert.equal(last().mode, 'clip-select');
+  assert.deepEqual(last().clipSelectedVerses, [32, 33, 34, 36]);
+  exp.handleKey('ArrowUp'); // 35
+  exp.handleKey('ArrowUp'); // 34
+  exp.handleKey('Enter'); // uncheck 34
+  assert.deepEqual(last().clipSelectedVerses, [32, 33, 36]);
 
-  // Open floating clip-confirm again; Backspace also returns to clip-select-end without losing range.
-  exp.handleKey('Enter');
-  assert.equal(last().mode, 'clip-confirm');
-  assert.match(last().clipSummary, /马太福音 6:33–35（共3节）/);
+  // Open floating clip-confirm again; Backspace from clip-confirm returns to clip-select without losing selection.
   exp.handleBack();
-  assert.equal(last().mode, 'clip-select-end');
-  assert.equal(last().clipEndVerse, 35);
+  assert.equal(last().mode, 'clip-confirm');
+  assert.match(last().clipSummary, /马太福音 6:32–33, 36（共3节）/);
+  exp.handleBack();
+  assert.equal(last().mode, 'clip-select');
+  assert.deepEqual(last().clipSelectedVerses, [32, 33, 36]);
 
   // Confirm submit (simulate transient network failure -> idempotent retry!).
-  exp.handleKey('Enter');
+  exp.handleBack();
   assert.equal(last().mode, 'clip-confirm');
   failMode = 'network';
   await exp.activate();
@@ -355,19 +391,19 @@ test('library-experience supports unbound pairing, single/multi-verse selection,
   const firstKey = savedClips[0].idempotencyKey;
   assert(firstKey);
 
-  // Retry succeeds with the EXACT same idempotencyKey and all 3 verses 33..35!
+  // Retry succeeds with the EXACT same idempotencyKey and discontinuous verses [32, 33, 36]!
   failMode = null;
   await exp.activate();
   assert.equal(last().mode, 'reading');
-  assert.match(last().notice, /已摘录 6:33–35/);
+  assert.match(last().notice, /已摘录 6:32–33, 36/);
   assert.equal(savedClips.length, 2);
   assert.equal(savedClips[1].idempotencyKey, firstKey);
-  assert.deepEqual(savedClips[1].verses.map((v) => v.verse), [33, 34, 35]);
+  assert.deepEqual(savedClips[1].verses.map((v) => v.verse), [32, 33, 36]);
 
   // Choosing "取消" (index 2) in clip-confirm returns to reading without submitting.
   exp.chooseNotionClip();
-  exp.handleKey('Enter'); // lock start
-  exp.handleKey('Enter'); // open clip-confirm
+  exp.handleKey('Enter'); // select 32
+  exp.handleBack(); // open clip-confirm
   assert.equal(last().mode, 'clip-confirm');
   exp.handleKey('ArrowRight');
   exp.handleKey('ArrowRight');
@@ -378,9 +414,9 @@ test('library-experience supports unbound pairing, single/multi-verse selection,
 
   // If DEVICE_REVOKED happens during save, enters pairing and retries saving automatically once re-paired!
   exp.chooseNotionClip();
-  assert.equal(last().mode, 'clip-select-start');
-  exp.handleKey('Enter'); // lock start
-  exp.handleKey('Enter'); // open clip-confirm
+  assert.equal(last().mode, 'clip-select');
+  exp.handleKey('Enter'); // select 32
+  exp.handleBack(); // open clip-confirm
   failMode = 'revoked';
   pollCalls = 1; // next poll confirms immediately
   await exp.activate();

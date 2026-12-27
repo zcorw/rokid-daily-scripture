@@ -80,6 +80,29 @@ export function formatVerseRangeLabel(startVerse, endVerse) {
 }
 
 /**
+ * Formats an arbitrary set/array of verse numbers into compact ranges,
+ * e.g. [1, 2, 3, 5] -> "1–3, 5", [33, 34] -> "33–34", [7] -> "7".
+ */
+export function formatVerseSelectionLabel(verseNumbers = []) {
+  const unique = [...new Set(verseNumbers.filter((n) => Number.isSafeInteger(n) && n >= 0))].sort((a, b) => a - b);
+  if (!unique.length) return '';
+  const runs = [];
+  let start = unique[0];
+  let end = unique[0];
+  for (let i = 1; i < unique.length; i++) {
+    if (unique[i] === end + 1) {
+      end = unique[i];
+    } else {
+      runs.push(formatVerseRangeLabel(start, end));
+      start = unique[i];
+      end = unique[i];
+    }
+  }
+  runs.push(formatVerseRangeLabel(start, end));
+  return runs.join(', ');
+}
+
+/**
  * Formats selected Bible verses into DocHub's source-agnostic entry payload.
  * Carries standard `blocks` plus `fields` and `databaseSchema` for 1A/1B
  * adaptive Notion Database syncing and blank-page inline DB initialization.
@@ -102,7 +125,8 @@ export function formatBibleClipEntry({
   const sorted = [...verses].sort((a, b) => a.verse - b.verse);
   const firstV = Number.isSafeInteger(startVerse) ? startVerse : sorted[0].verse;
   const lastV = Number.isSafeInteger(endVerse) ? endVerse : sorted[sorted.length - 1].verse;
-  const rangeLabel = formatVerseRangeLabel(firstV, lastV);
+  const selectionLabel = formatVerseSelectionLabel(sorted.map((item) => item.verse));
+  const rangeLabel = selectionLabel || formatVerseRangeLabel(firstV, lastV);
   const editionDisplay = String(editionTitle || '').trim() || (lang === 'ja' ? '日本語' : '中文');
   const editionTag = compactEditionTag(editionTitle, lang);
   const quoteText = sorted

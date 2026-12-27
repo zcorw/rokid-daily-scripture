@@ -110,7 +110,7 @@ export default {
       <view ink:if="{{historyVisible}}" class="history-btn {{historyFocused ? 'focused' : ''}}" catchtap="openHistory"><text class="book-search-label">历史</text></view>
       <view ink:if="{{bookSearchVisible}}" class="book-search {{searchFocused ? 'focused' : ''}}" catchtap="searchBooks"><text class="book-search-label">语音搜书</text></view>
     </view>
-    <view class="body" ink:if="{{mode === 'reading' || mode === 'clip-select-start' || mode === 'clip-select-end' || mode === 'clip-confirm' || mode === 'clip-saving' || mode === 'clip-error'}}">
+    <view class="body" ink:if="{{mode === 'reading' || mode === 'clip-select' || mode === 'clip-confirm' || mode === 'clip-saving' || mode === 'clip-error'}}">
       <view ink:if="{{!statusLabel}}" class="lines">
         <view ink:if="{{rowCount > 0 && line1Hl}}" class="body-line-row"><text ink:if="{{line1Pre}}" class="body-seg">{{line1Pre}}</text><text class="body-seg highlighted-text">{{line1Hl}}</text><text ink:if="{{line1Post}}" class="body-seg">{{line1Post}}</text></view>
         <text ink:elif="{{rowCount > 0}}" class="body-line">{{line1}}</text>
