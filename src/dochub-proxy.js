@@ -107,11 +107,18 @@ export async function handleDocHubProxyRequest(request, env, { fetchImpl = globa
       method: request.method,
       headers,
       body,
-      redirect: 'error',
+      redirect: 'manual',
     });
   } catch {
     return json(
       { code: 'DOCHUB_UPSTREAM_FAILED', message: 'Unable to reach DocHub service.' },
+      502,
+    );
+  }
+
+  if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
+    return json(
+      { code: 'DOCHUB_UPSTREAM_REDIRECT', message: 'Unexpected redirect from DocHub service.' },
       502,
     );
   }

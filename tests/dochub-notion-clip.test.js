@@ -122,6 +122,15 @@ test('Cloudflare Worker /dochub/ proxy enforces route allowlist, HTTPS upstream,
   const body502 = await r502.json();
   assert.equal(body502.code, 'DOCHUB_UPSTREAM_FAILED');
   assert(!body502.message.includes('10.0.0.5'));
+
+  // Upstream 3xx redirect -> rejected with 502 (uses workerd-compatible redirect: 'manual')
+  const r302 = await handleDocHubProxyRequest(
+    new Request('https://worker.test/dochub/v1/device/me', { method: 'GET' }),
+    { DOCHUB_API_URL: 'https://api.dochub.test' },
+    { fetchImpl: async () => new Response('', { status: 302, headers: { Location: 'https://evil.test' } }) },
+  );
+  assert.equal(r302.status, 502);
+  assert.equal((await r302.json()).code, 'DOCHUB_UPSTREAM_REDIRECT');
 });
 
 test('formatBibleClipEntry builds 1A/1B adaptive payload with quote blocks, fields, and databaseSchema', () => {
