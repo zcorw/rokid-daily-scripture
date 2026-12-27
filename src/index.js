@@ -1,4 +1,5 @@
 import { handleBibleRequest } from './bible.js';
+import { handleDocHubProxyRequest } from './dochub-proxy.js';
 
 /** Strict, timezone-independent proleptic Gregorian date validation. */
 export function isIsoDate(value) {
@@ -66,6 +67,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/bible/')) return handleBibleRequest(request, env);
+    if (url.pathname.startsWith('/dochub/')) return handleDocHubProxyRequest(request, env);
     if (url.pathname !== "/") {
       return failure(404, "NOT_FOUND", "Route not found.");
     }

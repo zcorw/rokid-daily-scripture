@@ -27,7 +27,7 @@ function pageHarness() {
   const config = { mode: 'bundled', utcOffsetMinutes: 540, timeZoneLabel: 'JST' };
   const records = { '2026-12-08': { date: '2026-12-08', text: '自作テスト資料。' } };
   const readRecord = async () => records['2026-12-08'];
-  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadDirection', 'handleVoiceWakeup', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'selectBookById', 'selectChapter', 'openCatalogMenu', 'setHostViewport']
+  const experience = Object.fromEntries(['start', 'show', 'hide', 'destroy', 'handleKey', 'handleBack', 'handleHeadDirection', 'handleVoiceWakeup', 'activate', 'chooseCitation', 'chooseRecent', 'chooseEdition', 'chooseNotionClip', 'chooseNotionBinding', 'chooseLanguage', 'chooseViewport', 'chooseExit', 'returnDaily', 'openHistory', 'startBookSearch', 'selectBookById', 'selectChapter', 'openCatalogMenu', 'setHostViewport']
     .map((name) => [name, (...args) => calls.push([name, ...args])]));
   experience.canHandleBack = () => false;
   const headTrigger = {
@@ -55,6 +55,7 @@ function pageHarness() {
     createDataSource(options) { sourceArguments.push(options); return readRecord; },
     createLibraryExperience(options) { factoryArguments.push(options); return experience; },
     createBibleDataSource() { return { readBooks() {}, readChapter() {} }; },
+    createDocHubClient() { return { isConfigured() { return false; } }; },
     createCitationHeadTrigger(options) { headOptions = options; headEvents.push(['create']); return headTrigger; },
     createBibleGridController(options) { gridOptions = options; gridEvents.push(['create']); return gridPointer; },
   });
@@ -158,6 +159,7 @@ test('Page exitAgent destroys head control and grid pointer and invokes wx.exitM
   const pageWithWx = definition(pageSource, {
     config: {}, records: {}, getAgentLayout, getHostViewport, highlightLineFields, lineFields, initialGridData,
     createDataSource() { return () => {}; }, createLibraryExperience() { return {}; }, createBibleDataSource() { return {}; },
+    createDocHubClient() { return { isConfigured() { return false; } }; },
     createCitationHeadTrigger() { return { setEnabled() {}, destroy() {} }; },
     createBibleGridController() { return { sync() {}, stop() {}, destroy() {} }; },
     wx: { exitMiniProgram(opts) { calls.push('wx.exitMiniProgram'); opts.fail?.(); } },

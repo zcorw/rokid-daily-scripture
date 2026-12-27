@@ -48,7 +48,18 @@ export default {
     listRow: { type: Number, value: -1 },
     canChooseEdition: { type: Boolean, value: false },
     editionTitle: { type: String, value: '' },
+    canClipNotion: { type: Boolean, value: false },
+    clipIndex: { type: Number, value: -1 },
     dailyIndex: { type: Number, value: 1 },
+    viewportIndex: { type: Number, value: 2 },
+    notionBindIndex: { type: Number, value: -1 },
+    exitIndex: { type: Number, value: 3 },
+    notionBound: { type: Boolean, value: false },
+    notionTargetTitle: { type: String, value: '' },
+    notionPersistence: { type: String, value: 'session' },
+    pairingCode: { type: String, value: '' },
+    pairingStatus: { type: String, value: '' },
+    pairingError: { type: String, value: '' },
     choiceIndex: { type: Number, value: 0 },
     languageLabel: { type: String, value: '' },
     languagePersistence: { type: String, value: 'session' },
@@ -69,11 +80,13 @@ export default {
   },
   methods: {
     activateReader() {
-      if (!['daily-menu', 'language-loading', 'bible-menu', 'bible-loading', 'book-search-loading'].includes(this.data.mode)) this.triggerEvent('readeractivate');
+      if (!['daily-menu', 'language-loading', 'bible-menu', 'bible-loading', 'book-search-loading', 'clip-saving'].includes(this.data.mode)) this.triggerEvent('readeractivate');
     },
     chooseCitation() { this.triggerEvent('choosecitation'); },
     chooseRecent() { this.triggerEvent('chooserecent'); },
     chooseEdition() { this.triggerEvent('chooseedition'); },
+    chooseNotionClip() { this.triggerEvent('choosenotionclip'); },
+    chooseNotionBinding() { this.triggerEvent('choosenotionbinding'); },
     chooseLanguage() { this.triggerEvent('chooselanguage'); },
     chooseViewport() { this.triggerEvent('chooseviewport'); },
     returnDaily() { this.triggerEvent('returndaily'); },
@@ -92,7 +105,7 @@ export default {
       <view ink:if="{{historyVisible}}" class="history-btn {{historyFocused ? 'focused' : ''}}" catchtap="openHistory"><text class="book-search-label">历史</text></view>
       <view ink:if="{{bookSearchVisible}}" class="book-search {{searchFocused ? 'focused' : ''}}" catchtap="searchBooks"><text class="book-search-label">语音搜书</text></view>
     </view>
-    <view class="body" ink:if="{{mode === 'reading'}}">
+    <view class="body" ink:if="{{mode === 'reading' || mode === 'clip-select-start' || mode === 'clip-select-end'}}">
       <view ink:if="{{!statusLabel}}" class="lines">
         <view ink:if="{{rowCount > 0 && line1Hl}}" class="body-line-row"><text ink:if="{{line1Pre}}" class="body-seg">{{line1Pre}}</text><text class="body-seg highlighted-text">{{line1Hl}}</text><text ink:if="{{line1Post}}" class="body-seg">{{line1Post}}</text></view>
         <text ink:elif="{{rowCount > 0}}" class="body-line">{{line1}}</text>
@@ -180,9 +193,38 @@ export default {
         <text class="choice-label">译本</text>
         <text class="choice-language">{{editionTitle}}</text>
       </view>
+      <view ink:if="{{canClipNotion && clipIndex >= 0 && menuStart <= clipIndex && clipIndex < menuEnd}}" class="language-choice {{choiceIndex === clipIndex ? 'focused' : ''}}" catchtap="chooseNotionClip">
+        <text class="choice-label">摘录到 Notion</text>
+        <text class="choice-language">{{notionBound ? (notionTargetTitle || '已绑定') : '去绑定'}}</text>
+      </view>
       <view ink:if="{{menuStart <= dailyIndex && dailyIndex < menuEnd}}" class="language-choice {{choiceIndex === dailyIndex ? 'focused' : ''}}" catchtap="returnDaily"><text class="choice-label">返回每日经文</text></view>
-      <view ink:if="{{canAdjustViewport && menuStart <= dailyIndex + 1 && dailyIndex + 1 < menuEnd}}" class="viewport-choice {{choiceIndex === dailyIndex + 1 ? 'focused' : ''}}" catchtap="chooseViewport"><text class="choice-label">视窗设置</text></view>
-      <view ink:if="{{canExit && menuStart <= dailyIndex + (canAdjustViewport ? 2 : 1) && dailyIndex + (canAdjustViewport ? 2 : 1) < menuEnd}}" class="exit-choice {{choiceIndex === dailyIndex + (canAdjustViewport ? 2 : 1) ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
+      <view ink:if="{{canAdjustViewport && viewportIndex >= 0 && menuStart <= viewportIndex && viewportIndex < menuEnd}}" class="viewport-choice {{choiceIndex === viewportIndex ? 'focused' : ''}}" catchtap="chooseViewport"><text class="choice-label">视窗设置</text></view>
+      <view ink:if="{{canClipNotion && notionBindIndex >= 0 && menuStart <= notionBindIndex && notionBindIndex < menuEnd}}" class="language-choice {{choiceIndex === notionBindIndex ? 'focused' : ''}}" catchtap="chooseNotionBinding">
+        <text class="choice-label">Notion 绑定</text>
+        <text class="choice-language">{{notionBound ? '已绑定' : '未绑定'}}</text>
+      </view>
+      <view ink:if="{{canExit && exitIndex >= 0 && menuStart <= exitIndex && exitIndex < menuEnd}}" class="exit-choice {{choiceIndex === exitIndex ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
+    </view>
+    <view class="mode-body" ink:if="{{mode === 'clip-saving'}}">
+      <text class="mode-line">正在保存到 Notion…</text>
+      <text class="mode-line">双击：取消返回</text>
+    </view>
+    <view class="mode-body" ink:if="{{mode === 'clip-error'}}">
+      <text class="message">{{notice}}</text>
+      <text class="mode-line">单击重试 · 双击返回选节</text>
+    </view>
+    <view class="mode-body pairing-body" ink:if="{{mode === 'notion-pairing'}}">
+      <text ink:if="{{pairingCode}}" class="pairing-code">{{pairingCode}}</text>
+      <text ink:if="{{pairingCode}}" class="mode-line">请在 PC/手机 DocHub 输入短码并选定页面</text>
+      <text ink:if="{{pairingStatus}}" class="mode-line">{{pairingStatus}}</text>
+      <text ink:if="{{pairingError}}" class="message">{{pairingError}}</text>
+      <text class="mode-line">{{pairingError ? '单击重新获取短码 · 双击返回' : '双击取消返回阅读'}}</text>
+    </view>
+    <view class="bible-menu" ink:if="{{mode === 'notion-binding'}}">
+      <text class="mode-line">{{notionBound ? ('当前目标：' + (notionTargetTitle || '已绑定') + (notionPersistence === 'session' ? '（本次）' : '')) : '当前尚未绑定 Notion'}}</text>
+      <view ink:if="{{menuStart <= 0 && 0 < menuEnd}}" class="viewport-choice {{choiceIndex === 0 ? 'focused' : ''}}" catchtap="activateReader"><text class="choice-label">{{notionBound ? '重新短码绑定' : '开始短码绑定'}}</text></view>
+      <view ink:if="{{notionBound && menuStart <= 1 && 1 < menuEnd}}" class="viewport-choice {{choiceIndex === 1 ? 'focused' : ''}}" catchtap="activateReader"><text class="choice-label">清除本机绑定</text></view>
+      <view ink:if="{{menuStart <= (notionBound ? 2 : 1) && (notionBound ? 2 : 1) < menuEnd}}" class="exit-choice {{choiceIndex === (notionBound ? 2 : 1) ? 'focused' : ''}}" catchtap="activateReader"><text class="choice-label">返回</text></view>
     </view>
     <view class="mode-body" ink:if="{{mode === 'bible-loading'}}">
       <text class="mode-line">正在读取圣经…</text>
@@ -306,6 +348,19 @@ export default {
   line-height: 24px;
 }
 .candidate { font-size: 20px; }
+.pairing-body { justify-content: center; gap: 6px; }
+.pairing-code {
+  display: block;
+  height: 44px;
+  flex-shrink: 0;
+  font-size: 32px;
+  line-height: 44px;
+  text-align: center;
+  letter-spacing: 4px;
+  color: #000000;
+  background-color: #40ff5e;
+  border-radius: 6px;
+}
 .voice-text, .message {
   display: block;
   height: 48px;
