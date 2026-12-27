@@ -1,3 +1,5 @@
+import { DocHubClient, DocHubError } from './dochub-sdk.js';
+
 export const DOCHUB_BINDING_KEY = 'rokid-daily-scripture.dochub.binding';
 export const DEFAULT_DOCHUB_PROJECT_KEY = 'rokid-daily-scripture';
 export const DEFAULT_DOCHUB_SLOT_KEY = 'default';
@@ -79,8 +81,8 @@ export function formatVerseRangeLabel(startVerse, endVerse) {
 
 /**
  * Formats selected Bible verses into DocHub's source-agnostic entry payload.
- * Carries standard `blocks` (compatible with existing DocHub servers) plus optional
- * `fields` and `databaseSchema` for 1A/1B adaptive Database & blank-page auto-init.
+ * Carries standard `blocks` plus `fields` and `databaseSchema` for 1A/1B
+ * adaptive Notion Database syncing and blank-page inline DB initialization.
  */
 export function formatBibleClipEntry({
   bookName,
@@ -134,7 +136,9 @@ export function createIdempotencyKey(prefix = 'rds') {
 }
 
 /**
- * Dependency-free, Rokid Ink-safe DocHub client talking through the Cloudflare Worker proxy.
+ * Rokid Ink-safe wrapper around `@zcorw/dochub-sdk` (`./dochub-sdk.js`),
+ * adding request timeout protection, localStorage binding persistence,
+ * Chinese error mapping, and Bible verse entry formatting.
  */
 export function createDocHubClient({
   config = {},
@@ -159,7 +163,7 @@ export function createDocHubClient({
   let store = resolveStore(preferenceStore);
   let persistence = store ? 'device' : 'session';
   let binding = null;
-  let inflightRefresh = null;
+  let sdk = null;
 
   if (store) {
     try {
@@ -185,6 +189,10 @@ export function createDocHubClient({
       refreshToken: String(next.refreshToken || ''),
       targetTitle: String(next.targetTitle || ''),
     } : null;
+    if (sdk) {
+      if (binding) sdk.setTokens(binding.accessToken, binding.refreshToken);
+      else sdk.setTokens(undefined, undefined);
+    }
     if (!store) return;
     try {
       if (binding) store.setItem(DOCHUB_BINDING_KEY, JSON.stringify(binding));
@@ -223,118 +231,85 @@ export function createDocHubClient({
     }
   }
 
-  async function parseError(res) {
-    let code = 'HTTP_ERROR';
-    let serverMsg = '';
-    try {
-      const body = await res.json();
-      if (typeof body?.code === 'string') code = body.code;
-      if (typeof body?.message === 'string') serverMsg = body.message;
-    } catch { /* ignore non-JSON */ }
-
-    if (code === 'DEVICE_REVOKED') {
-      return new DocHubClientError('DEVICE_REVOKED', 'Notion 绑定已失效，请重新配对', res.status);
-    }
-    if (code === 'DOCHUB_NOT_CONFIGURED') {
-      return new DocHubClientError(code, '云端尚未配置 DocHub 地址', res.status);
-    }
-    if (code === 'DOCHUB_UPSTREAM_FAILED') {
-      return new DocHubClientError(code, 'Notion 中台暂不可达，请稍后重试', res.status);
-    }
-    if (code === 'INVALID_PROJECT_KEY') {
-      return new DocHubClientError(code, 'DocHub 未注册本项目，请先在后台创建项目', res.status);
-    }
-    if (code === 'SLOT_NOT_FOUND') {
-      return new DocHubClientError(code, 'DocHub 项目缺少默认槽位配置', res.status);
-    }
-    if (res.status === 401) {
-      return new DocHubClientError(code || 'UNAUTHORIZED', 'Notion 授权已过期，请重新配对', 401);
-    }
-    return new DocHubClientError(code, serverMsg ? `中台请求失败：${serverMsg.slice(0, 60)}` : `中台请求失败 (${res.status})`, res.status);
+  if (baseUrl) {
+    sdk = new DocHubClient({
+      baseUrl,
+      projectKey,
+      accessToken: binding?.accessToken,
+      refreshToken: binding?.refreshToken,
+      fetchImpl: timedFetch,
+      onTokensUpdated: (pair) => {
+        if (pair && typeof pair.accessToken === 'string' && typeof pair.refreshToken === 'string') {
+          saveBinding({
+            ...(binding || {}),
+            accessToken: pair.accessToken,
+            refreshToken: pair.refreshToken,
+          });
+        }
+      },
+    });
   }
 
-  async function rawRequest(path, { method = 'GET', auth = false, body, extraHeaders = {} } = {}) {
-    if (!baseUrl) {
+  function ensureConfigured() {
+    if (!sdk) {
       throw new DocHubClientError('UNCONFIGURED', '未配置在线 API 地址，无法连接 DocHub');
     }
-    const headers = { 'X-Project-Key': projectKey, ...extraHeaders };
-    if (typeof body === 'string') headers['Content-Type'] = 'application/json';
-    if (auth && binding?.accessToken) headers.Authorization = `Bearer ${binding.accessToken}`;
-    return timedFetch(`${baseUrl}${path}`, { method, headers, body });
+    return sdk;
   }
 
-  async function refreshTokens() {
-    if (!binding?.refreshToken) {
-      throw new DocHubClientError('MISSING_REFRESH_TOKEN', '请先绑定 Notion', 401);
-    }
-    if (!inflightRefresh) {
-      const refreshToken = binding.refreshToken;
-      inflightRefresh = (async () => {
-        try {
-          const res = await rawRequest('/v1/auth/refresh', {
-            method: 'POST',
-            auth: false,
-            body: JSON.stringify({ refreshToken }),
-          });
-          if (!res.ok) {
-            const err = await parseError(res);
-            if (err.isDeviceRevoked || res.status === 401) saveBinding(null);
-            throw err;
-          }
-          const data = await res.json();
-          if (!data || typeof data.accessToken !== 'string' || typeof data.refreshToken !== 'string') {
-            throw new DocHubClientError('INVALID_RESPONSE', '中台刷新凭据响应异常', res.status);
-          }
-          saveBinding({
-            ...binding,
-            accessToken: data.accessToken,
-            refreshToken: data.refreshToken,
-          });
-          return binding;
-        } finally {
-          inflightRefresh = null;
-        }
-      })();
-    }
-    return inflightRefresh;
-  }
-
-  async function requestJson(path, options = {}) {
-    let res = await rawRequest(path, options);
-    if (res.status === 401 && options.auth && binding?.refreshToken) {
-      const firstErr = await parseError(res);
-      if (firstErr.isDeviceRevoked) {
+  function mapError(error, { auth = false } = {}) {
+    if (error instanceof DocHubClientError) return error;
+    if (error instanceof DocHubError) {
+      const code = error.code || 'HTTP_ERROR';
+      const status = error.status || 0;
+      const serverMsg = error.message || '';
+      if (error.isDeviceRevoked) {
         saveBinding(null);
-        throw firstErr;
+        return new DocHubClientError('DEVICE_REVOKED', 'Notion 绑定已失效，请重新配对', status || 401);
       }
-      await refreshTokens();
-      res = await rawRequest(path, options);
+      if (code === 'DOCHUB_NOT_CONFIGURED') {
+        return new DocHubClientError(code, '云端尚未配置 DocHub 地址', status);
+      }
+      if (code === 'DOCHUB_UPSTREAM_FAILED' || code === 'DOCHUB_UPSTREAM_REDIRECT') {
+        return new DocHubClientError(code, 'Notion 中台暂不可达，请稍后重试', status);
+      }
+      if (code === 'INVALID_PROJECT_KEY') {
+        return new DocHubClientError(code, 'DocHub 未注册本项目，请先在后台创建项目', status);
+      }
+      if (code === 'SLOT_NOT_FOUND') {
+        return new DocHubClientError(code, 'DocHub 项目缺少默认槽位配置', status);
+      }
+      if (status === 401) {
+        if (auth) saveBinding(null);
+        return new DocHubClientError(code || 'UNAUTHORIZED', 'Notion 授权已过期，请重新配对', 401);
+      }
+      return new DocHubClientError(
+        code,
+        serverMsg ? `中台请求失败：${serverMsg.slice(0, 60)}` : `中台请求失败 (${status})`,
+        status,
+      );
     }
-    if (!res.ok) {
-      const err = await parseError(res);
-      if (err.isDeviceRevoked) saveBinding(null);
-      throw err;
+    if (error instanceof SyntaxError) {
+      return new DocHubClientError('INVALID_RESPONSE', '中台返回数据格式异常', 0);
     }
-    try {
-      return await res.json();
-    } catch {
-      throw new DocHubClientError('INVALID_RESPONSE', '中台返回数据格式异常', res.status);
-    }
+    return new DocHubClientError('NETWORK', '无法连接 Notion 中台，请检查网络', 0);
   }
 
   return {
-    isConfigured: () => Boolean(baseUrl),
+    isConfigured: () => Boolean(sdk),
     isBound: () => Boolean(binding && binding.accessToken && binding.refreshToken),
     getBinding: () => (binding ? { ...binding } : null),
     getPersistence: () => persistence,
     clearBinding: () => saveBinding(null),
 
     async startPairing(deviceName = 'Rokid Glasses') {
-      const data = await requestJson('/v1/pairing/start', {
-        method: 'POST',
-        auth: false,
-        body: JSON.stringify({ deviceName, slotKey }),
-      });
+      const client = ensureConfigured();
+      let data;
+      try {
+        data = await client.pairing.start({ deviceName, slotKey });
+      } catch (error) {
+        throw mapError(error);
+      }
       if (!data || typeof data.shortCode !== 'string' || typeof data.pollToken !== 'string') {
         throw new DocHubClientError('INVALID_RESPONSE', '获取配对短码失败');
       }
@@ -346,11 +321,13 @@ export function createDocHubClient({
     },
 
     async pollPairing(pollToken) {
-      const data = await requestJson('/v1/pairing/poll', {
-        method: 'POST',
-        auth: false,
-        body: JSON.stringify({ pollToken }),
-      });
+      const client = ensureConfigured();
+      let data;
+      try {
+        data = await client.pairing.poll(pollToken);
+      } catch (error) {
+        throw mapError(error);
+      }
       if (data?.status === 'confirmed' && validBinding(data)) {
         saveBinding({
           bindingId: data.bindingId || '',
@@ -363,8 +340,14 @@ export function createDocHubClient({
     },
 
     async getDeviceInfo() {
+      const client = ensureConfigured();
       if (!binding) throw new DocHubClientError('NOT_BOUND', '尚未绑定 Notion', 401);
-      const data = await requestJson('/v1/device/me', { method: 'GET', auth: true });
+      let data;
+      try {
+        data = await client.device.me();
+      } catch (error) {
+        throw mapError(error, { auth: true });
+      }
       if (data && typeof data.targetTitle === 'string' && data.targetTitle !== binding.targetTitle) {
         saveBinding({ ...binding, targetTitle: data.targetTitle });
       }
@@ -372,6 +355,7 @@ export function createDocHubClient({
     },
 
     async appendBibleClip(input) {
+      const client = ensureConfigured();
       if (!binding) throw new DocHubClientError('NOT_BOUND', '请先绑定 Notion', 401);
       const idempotencyKey = input.idempotencyKey || createIdempotencyKey('bible');
       const payload = formatBibleClipEntry({
@@ -380,12 +364,15 @@ export function createDocHubClient({
         nowMs: now(),
         utcOffsetMinutes,
       });
-      const result = await requestJson('/v1/entries', {
-        method: 'POST',
-        auth: true,
-        extraHeaders: { 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify(payload),
-      });
+      let result;
+      try {
+        result = await client.entries.append({
+          ...payload,
+          idempotencyKey,
+        });
+      } catch (error) {
+        throw mapError(error, { auth: true });
+      }
       return {
         entryId: result?.entryId || '',
         syncStatus: result?.syncStatus || 'queued',

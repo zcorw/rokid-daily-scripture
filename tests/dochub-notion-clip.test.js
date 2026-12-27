@@ -219,6 +219,8 @@ test('DocHubClient handles pairing persistence, automatic 401 refresh, and DEVIC
   assert.equal(entryCalls[0].headers['Idempotency-Key'], 'idem-fixed-1');
   assert.equal(entryCalls[1].headers['Idempotency-Key'], 'idem-fixed-1');
   assert.equal(entryCalls[1].headers.Authorization, 'Bearer acc-2');
+  assert.equal(entryCalls[1].body.fields['书卷'], '马太福音');
+  assert.deepEqual(entryCalls[1].body.databaseSchema, BIBLE_CLIP_DATABASE_SCHEMA);
 
   // DEVICE_REVOKED clears stored binding automatically.
   await assert.rejects(
