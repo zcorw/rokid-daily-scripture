@@ -60,7 +60,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
   let reflowOffset = null;
   let searchActive = false, headerFocus = '', searchText = '', searchVoice = null, searchVoiceToken = 0;
   let highlightedVerses = new Set(), cameFromDaily = false;
-  let clipStartVerse = null, clipEndVerse = null, clipOriginPage = 0, clipIdempotencyKey = '';
+  let clipStartVerse = null, clipEndVerse = null, clipOriginPage = 0, clipIdempotencyKey = '', clipConfirmIndex = 0;
   let pairingCode = '', pairingPollToken = '', pairingTimer = null, pairingAfterAction = '', pairingStatus = '', pairingError = '';
   let bindingChoiceIndex = 0;
   const history = createReadingHistory({ preferenceStore, now: dailyOptions.now });
@@ -100,7 +100,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     return { editionIdx, clipIdx, dailyIdx, viewportIdx, notionBindIdx, exitIdx, total: idx };
   }
   function clearPairingTimer() { if (pairingTimer !== null) { clearTimeoutFn(pairingTimer); pairingTimer = null; } }
-  function resetClipState() { clipStartVerse = null; clipEndVerse = null; clipIdempotencyKey = ''; }
+  function resetClipState() { clipStartVerse = null; clipEndVerse = null; clipIdempotencyKey = ''; clipConfirmIndex = 0; }
   function selectableVerses() {
     const all = (chapterDisplay?.verses || []).filter((item) => item.kind !== 'omitted' && typeof item.text === 'string' && item.text.length > 0);
     const numbered = all.filter((item) => item.verse >= 1);
@@ -251,7 +251,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       section = `${chapter?.chapter || ''}章 · ${languageLabel(lang)} ${pageIndex + 1}/${pages.length || '—'}`;
       const currentPage = pages[pageIndex];
       lines = (currentPage?.lines || []).map((line) => line.replace(/(?:\r\n|\r|\n)$/, ''));
-      if ((mode === 'clip-select-start' || mode === 'clip-select-end') && chapterDisplay && currentPage && clipStartVerse !== null) {
+      if ((mode === 'clip-select-start' || mode === 'clip-select-end' || mode === 'clip-confirm' || mode === 'clip-saving' || mode === 'clip-error') && chapterDisplay && currentPage && clipStartVerse !== null) {
         const ranges = selectedVerseObjects().map((item) => ({ start: item.start_utf16, end: item.end_utf16 }));
         hlFields = highlightLineFields(currentPage.lines, currentPage.start_utf16, ranges);
       } else if (mode === 'reading' && chapterDisplay && currentPage && highlightedVerses.size) {
@@ -261,16 +261,24 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
         hlFields = highlightLineFields(currentPage.lines, currentPage.start_utf16, ranges);
       }
     }
+    const selVerses = selectedVerseObjects();
+    const clipRange = (clipStartVerse !== null && clipEndVerse !== null)
+      ? formatVerseRangeLabel(Math.min(clipStartVerse, clipEndVerse), Math.max(clipStartVerse, clipEndVerse))
+      : '';
+    const clipSummary = (clipRange && chapter)
+      ? `${shortTitle(book?.name || '', 8)} ${chapter.chapter}:${clipRange}（共${selVerses.length || 1}节）`
+      : '';
     if (screen === 'books' && mode === 'library-list' && notice) title = notice;
     if (mode === 'bible-menu') { title = '阅读选项'; section = ''; }
     else if (mode === 'clip-select-start') {
       title = `选起始节 · ${shortTitle(book?.name || '', 7)} ${chapter?.chapter || ''}:${clipStartVerse ?? ''}`;
-      section = '上下选节 · 单击确认';
+      section = '上下选起点 · 单击锁定';
     } else if (mode === 'clip-select-end') {
-      const sel = selectedVerseObjects();
-      const rangeLabel = formatVerseRangeLabel(Math.min(clipStartVerse, clipEndVerse), Math.max(clipStartVerse, clipEndVerse));
-      title = `已选 ${shortTitle(book?.name || '', 7)} ${chapter?.chapter || ''}:${rangeLabel}${sel.length > 1 ? `（${sel.length}节）` : ''}`;
-      section = sel.length > 1 ? '单击保存 · 上下调范围' : '单击保存 · 下滑多选';
+      title = `选范围 ${shortTitle(book?.name || '', 6)} ${chapter?.chapter || ''}:${clipRange}（${selVerses.length}节）`;
+      section = selVerses.length > 1 ? '下滑续选 · 单击提交框' : '下滑多选 · 单击提交框';
+    } else if (mode === 'clip-confirm') {
+      title = `确认摘录 · ${shortTitle(book?.name || '', 7)} ${chapter?.chapter || ''}:${clipRange}`;
+      section = `共${selVerses.length}节`;
     } else if (mode === 'clip-saving') {
       title = '正在摘录到 Notion'; section = '';
     } else if (mode === 'clip-error') {
@@ -301,7 +309,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       notionTargetTitle: shortTitle(notionBinding?.targetTitle || '', 12),
       notionPersistence: canClipNotion ? dochubClient.getPersistence() : 'session',
       pairingCode, pairingStatus, pairingError,
-      clipStartVerse, clipEndVerse,
+      clipStartVerse, clipEndVerse, clipSummary, clipConfirmIndex,
       hasCitation: false, citationLabel: '', canAdjustViewport: hasViewport, canExit: hasExit,
       hostWidth: host.width, viewportHeight: effectiveBox.height, viewportTop: effectiveBox.top, viewportEditing: false,
       ...bounds,
@@ -820,10 +828,36 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       emit();
       return;
     }
-    if (mode === 'clip-select-end') return saveNotionClip();
+    if (mode === 'clip-select-end') {
+      clipConfirmIndex = 0;
+      mode = 'clip-confirm';
+      notice = '';
+      emit();
+      return;
+    }
+    if (mode === 'clip-confirm') {
+      if (clipConfirmIndex === 0) return saveNotionClip();
+      if (clipConfirmIndex === 1) {
+        mode = 'clip-select-end';
+        notice = '';
+        emit();
+        return;
+      }
+      resetClipState();
+      pageIndex = Math.max(0, Math.min(pages.length - 1, clipOriginPage));
+      mode = 'reading';
+      notice = '';
+      emit();
+      return;
+    }
     if (mode === 'clip-error') return saveNotionClip();
     if (mode === 'notion-pairing') {
       if (pairingError || !pairingCode) return startNotionPairing(pairingAfterAction || 'bind-only');
+      return;
+    }
+    if (mode === 'clip-confirm') {
+      clipConfirmIndex = (clipConfirmIndex + delta + 3) % 3;
+      emit();
       return;
     }
     if (mode === 'notion-binding') {
@@ -893,6 +927,11 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       const nextIdx = Math.max(startIdx, Math.min(list.length - 1, endIdx + delta));
       clipEndVerse = list[nextIdx].verse;
       ensureVerseVisible(clipEndVerse);
+      emit();
+      return;
+    }
+    if (mode === 'clip-confirm') {
+      clipConfirmIndex = (clipConfirmIndex + delta + 3) % 3;
       emit();
       return;
     }
@@ -998,6 +1037,15 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     returnDaily, showBooks, openHistory, startBookSearch, openCitation, selectBookById, selectChapter, openCatalogMenu,
     chooseNotionClip() { if (!viewportEditor.isActive() && module === 'bible') return startNotionClip(); },
     chooseNotionBinding() { if (!viewportEditor.isActive() && module === 'bible') return openNotionBinding(); },
+    confirmClipSave() { if (mode === 'clip-confirm') return saveNotionClip(); },
+    continueClipSelect() { if (mode === 'clip-confirm') { mode = 'clip-select-end'; notice = ''; emit(); return true; } },
+    cancelClipSelect() {
+      if (mode === 'clip-confirm') {
+        resetClipState();
+        pageIndex = Math.max(0, Math.min(pages.length - 1, clipOriginPage));
+        mode = 'reading'; notice = ''; emit(); return true;
+      }
+    },
     setLayout(next) { applyLayout(next, true); },
     setHostViewport(nextHost) {
       if (disposed || !nextHost || !Number.isFinite(nextHost.width) || !Number.isFinite(nextHost.height)) return;
@@ -1014,6 +1062,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
         || mode === 'bible-menu'
         || mode === 'clip-select-start'
         || mode === 'clip-select-end'
+        || mode === 'clip-confirm'
         || mode === 'clip-saving'
         || mode === 'clip-error'
         || mode === 'notion-pairing'
@@ -1026,7 +1075,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (disposed || !visible) return false;
       if (choosingEdition) { cancelEdition(); return true; }
       if (viewportEditor.isActive()) { viewportEditor.back(); return true; }
-      if (module === 'bible' && mode === 'clip-error') {
+      if (module === 'bible' && (mode === 'clip-error' || mode === 'clip-confirm')) {
         mode = 'clip-select-end'; notice = ''; emit(); return true;
       }
       if (module === 'bible' && mode === 'clip-select-end') {
@@ -1066,6 +1115,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
       if (module === 'daily') return daily.handleKey(code);
       if (code === 'Enter') { activate(); return true; }
       if (code === 'ArrowUp' || code === 'ArrowDown') { navigate(code === 'ArrowUp' ? -1 : 1); return true; }
+      if (mode === 'clip-confirm' && (code === 'ArrowLeft' || code === 'ArrowRight')) { navigate(code === 'ArrowLeft' ? -1 : 1); return true; }
       return false;
     },
     hide() {
@@ -1081,7 +1131,7 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
         books = (catalogs[lang] || []).slice(); bookIndex = 0; screen = 'books'; mode = 'library-list';
       }
       if (choosingEdition) cancelEdition();
-      if (['bible-menu', 'clip-select-start', 'clip-select-end', 'clip-saving', 'clip-error', 'notion-pairing', 'notion-binding'].includes(mode)) {
+      if (['bible-menu', 'clip-select-start', 'clip-select-end', 'clip-confirm', 'clip-saving', 'clip-error', 'notion-pairing', 'notion-binding'].includes(mode)) {
         resetClipState();
         pairingCode = ''; pairingPollToken = ''; pairingStatus = ''; pairingError = '';
         mode = screen === 'chapter' ? 'reading' : 'library-list';

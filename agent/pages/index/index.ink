@@ -43,6 +43,7 @@ export default {
     clipIndex: -1, dailyIndex: 1, viewportIndex: 2, notionBindIndex: -1, exitIndex: 3,
     notionBound: false, notionTargetTitle: '', notionPersistence: 'session',
     pairingCode: '', pairingStatus: '', pairingError: '',
+    clipSummary: '', clipConfirmIndex: 0,
     hasRecent: false, languageLabel: '', selectedLanguage: '', languagePersistence: 'session', notice: '',
     ...initialGridData(),
   },
@@ -193,6 +194,9 @@ export default {
   onChooseEdition() { if (this.experience) this.experience.chooseEdition(); },
   onChooseNotionClip() { if (this.experience) this.experience.chooseNotionClip(); },
   onChooseNotionBinding() { if (this.experience) this.experience.chooseNotionBinding(); },
+  onConfirmClipSave() { if (this.experience) this.experience.confirmClipSave(); },
+  onContinueClipSelect() { if (this.experience) this.experience.continueClipSelect(); },
+  onCancelClipSelect() { if (this.experience) this.experience.cancelClipSelect(); },
   onChooseLanguage() { if (this.experience) this.experience.chooseLanguage(); },
   onChooseViewport() { if (this.experience) this.experience.chooseViewport(); },
   onReturnDaily() { if (this.experience) this.experience.returnDaily(); },
@@ -294,9 +298,10 @@ export default {
         canClipNotion="{{canClipNotion}}" clipIndex="{{clipIndex}}" dailyIndex="{{dailyIndex}}" viewportIndex="{{viewportIndex}}" notionBindIndex="{{notionBindIndex}}" exitIndex="{{exitIndex}}"
         notionBound="{{notionBound}}" notionTargetTitle="{{notionTargetTitle}}" notionPersistence="{{notionPersistence}}"
         pairingCode="{{pairingCode}}" pairingStatus="{{pairingStatus}}" pairingError="{{pairingError}}"
+        clipSummary="{{clipSummary}}" clipConfirmIndex="{{clipConfirmIndex}}"
         choiceIndex="{{choiceIndex}}" hasCitation="{{hasCitation}}" citationLabel="{{citationLabel}}" canAdjustViewport="{{canAdjustViewport}}" viewportEditing="{{viewportEditing}}" menuStart="{{menuStart}}" menuEnd="{{menuEnd}}" canExit="{{canExit}}" hasRecent="{{hasRecent}}" languageLabel="{{languageLabel}}" notice="{{notice}}"
         bookSearchVisible="{{bookSearchVisible}}" historyVisible="{{historyVisible}}" searchFocused="{{searchFocused}}" historyFocused="{{historyFocused}}" searchText="{{searchText}}"
-        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchooserecent="onChooseRecent" bindchooseedition="onChooseEdition" bindchoosenotionclip="onChooseNotionClip" bindchoosenotionbinding="onChooseNotionBinding" bindchooselanguage="onChooseLanguage" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindopenhistory="onOpenHistory" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
+        bindreaderactivate="onReaderActivate" bindchoosecitation="onChooseCitation" bindchooserecent="onChooseRecent" bindchooseedition="onChooseEdition" bindchoosenotionclip="onChooseNotionClip" bindchoosenotionbinding="onChooseNotionBinding" bindconfirmclipsave="onConfirmClipSave" bindcontinueclipselect="onContinueClipSelect" bindcancelclipselect="onCancelClipSelect" bindchooselanguage="onChooseLanguage" bindchooseviewport="onChooseViewport" bindreturndaily="onReturnDaily" bindopenhistory="onOpenHistory" bindsearchbooks="onBookSearch" bindexitagent="onExitAgent" />
     </view>
   </view>
 </page>

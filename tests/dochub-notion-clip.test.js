@@ -316,33 +316,71 @@ test('library-experience supports unbound pairing, single/multi-verse selection,
   assert.equal(last().mode, 'clip-select-start');
   assert.equal(last().clipStartVerse, 32);
 
-  // Move start verse to 33, lock start, expand end verse to 34, then save (simulate transient network failure -> idempotent retry!).
+  // Move start verse to 33, lock start, expand end verse to 34 -> Enter opens floating clip-confirm (does NOT auto-submit).
   exp.handleKey('ArrowDown');
   assert.equal(last().clipStartVerse, 33);
   exp.handleKey('Enter');
   assert.equal(last().mode, 'clip-select-end');
   exp.handleKey('ArrowDown');
   assert.equal(last().clipEndVerse, 34);
+  exp.handleKey('Enter');
+  assert.equal(last().mode, 'clip-confirm');
+  assert.equal(last().clipConfirmIndex, 0);
+  assert.equal(savedClips.length, 0);
 
+  // Pick "继续选节" (index 1) -> returns to clip-select-end so user can select 3+ verses (33..35)!
+  exp.handleKey('ArrowDown');
+  assert.equal(last().clipConfirmIndex, 1);
+  exp.handleKey('Enter');
+  assert.equal(last().mode, 'clip-select-end');
+  assert.equal(last().clipStartVerse, 33);
+  assert.equal(last().clipEndVerse, 34);
+  exp.handleKey('ArrowDown');
+  assert.equal(last().clipEndVerse, 35);
+
+  // Open floating clip-confirm again; Backspace also returns to clip-select-end without losing range.
+  exp.handleKey('Enter');
+  assert.equal(last().mode, 'clip-confirm');
+  assert.match(last().clipSummary, /马太福音 6:33–35（共3节）/);
+  exp.handleBack();
+  assert.equal(last().mode, 'clip-select-end');
+  assert.equal(last().clipEndVerse, 35);
+
+  // Confirm submit (simulate transient network failure -> idempotent retry!).
+  exp.handleKey('Enter');
+  assert.equal(last().mode, 'clip-confirm');
   failMode = 'network';
   await exp.activate();
   assert.equal(last().mode, 'clip-error');
   const firstKey = savedClips[0].idempotencyKey;
   assert(firstKey);
 
-  // Retry succeeds with the EXACT same idempotencyKey and both verses 33..34!
+  // Retry succeeds with the EXACT same idempotencyKey and all 3 verses 33..35!
   failMode = null;
   await exp.activate();
   assert.equal(last().mode, 'reading');
-  assert.match(last().notice, /已摘录 6:33–34/);
+  assert.match(last().notice, /已摘录 6:33–35/);
   assert.equal(savedClips.length, 2);
   assert.equal(savedClips[1].idempotencyKey, firstKey);
-  assert.deepEqual(savedClips[1].verses.map((v) => v.verse), [33, 34]);
+  assert.deepEqual(savedClips[1].verses.map((v) => v.verse), [33, 34, 35]);
+
+  // Choosing "取消" (index 2) in clip-confirm returns to reading without submitting.
+  exp.chooseNotionClip();
+  exp.handleKey('Enter'); // lock start
+  exp.handleKey('Enter'); // open clip-confirm
+  assert.equal(last().mode, 'clip-confirm');
+  exp.handleKey('ArrowRight');
+  exp.handleKey('ArrowRight');
+  assert.equal(last().clipConfirmIndex, 2);
+  exp.handleKey('Enter');
+  assert.equal(last().mode, 'reading');
+  assert.equal(savedClips.length, 2);
 
   // If DEVICE_REVOKED happens during save, enters pairing and retries saving automatically once re-paired!
   exp.chooseNotionClip();
   assert.equal(last().mode, 'clip-select-start');
-  exp.handleKey('Enter');
+  exp.handleKey('Enter'); // lock start
+  exp.handleKey('Enter'); // open clip-confirm
   failMode = 'revoked';
   pollCalls = 1; // next poll confirms immediately
   await exp.activate();

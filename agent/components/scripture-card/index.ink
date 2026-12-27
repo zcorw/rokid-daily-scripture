@@ -60,6 +60,8 @@ export default {
     pairingCode: { type: String, value: '' },
     pairingStatus: { type: String, value: '' },
     pairingError: { type: String, value: '' },
+    clipSummary: { type: String, value: '' },
+    clipConfirmIndex: { type: Number, value: 0 },
     choiceIndex: { type: Number, value: 0 },
     languageLabel: { type: String, value: '' },
     languagePersistence: { type: String, value: 'session' },
@@ -80,8 +82,11 @@ export default {
   },
   methods: {
     activateReader() {
-      if (!['daily-menu', 'language-loading', 'bible-menu', 'bible-loading', 'book-search-loading', 'clip-saving'].includes(this.data.mode)) this.triggerEvent('readeractivate');
+      if (!['daily-menu', 'language-loading', 'bible-menu', 'bible-loading', 'book-search-loading', 'clip-confirm', 'clip-saving'].includes(this.data.mode)) this.triggerEvent('readeractivate');
     },
+    confirmClipSave() { this.triggerEvent('confirmclipsave'); },
+    continueClipSelect() { this.triggerEvent('continueclipselect'); },
+    cancelClipSelect() { this.triggerEvent('cancelclipselect'); },
     chooseCitation() { this.triggerEvent('choosecitation'); },
     chooseRecent() { this.triggerEvent('chooserecent'); },
     chooseEdition() { this.triggerEvent('chooseedition'); },
@@ -105,7 +110,7 @@ export default {
       <view ink:if="{{historyVisible}}" class="history-btn {{historyFocused ? 'focused' : ''}}" catchtap="openHistory"><text class="book-search-label">历史</text></view>
       <view ink:if="{{bookSearchVisible}}" class="book-search {{searchFocused ? 'focused' : ''}}" catchtap="searchBooks"><text class="book-search-label">语音搜书</text></view>
     </view>
-    <view class="body" ink:if="{{mode === 'reading' || mode === 'clip-select-start' || mode === 'clip-select-end'}}">
+    <view class="body" ink:if="{{mode === 'reading' || mode === 'clip-select-start' || mode === 'clip-select-end' || mode === 'clip-confirm' || mode === 'clip-saving' || mode === 'clip-error'}}">
       <view ink:if="{{!statusLabel}}" class="lines">
         <view ink:if="{{rowCount > 0 && line1Hl}}" class="body-line-row"><text ink:if="{{line1Pre}}" class="body-seg">{{line1Pre}}</text><text class="body-seg highlighted-text">{{line1Hl}}</text><text ink:if="{{line1Post}}" class="body-seg">{{line1Post}}</text></view>
         <text ink:elif="{{rowCount > 0}}" class="body-line">{{line1}}</text>
@@ -205,13 +210,26 @@ export default {
       </view>
       <view ink:if="{{canExit && exitIndex >= 0 && menuStart <= exitIndex && exitIndex < menuEnd}}" class="exit-choice {{choiceIndex === exitIndex ? 'focused' : ''}}" catchtap="exitAgent"><text class="choice-label">退出 Agent</text></view>
     </view>
-    <view class="mode-body" ink:if="{{mode === 'clip-saving'}}">
-      <text class="mode-line">正在保存到 Notion…</text>
-      <text class="mode-line">双击：取消返回</text>
-    </view>
-    <view class="mode-body" ink:if="{{mode === 'clip-error'}}">
-      <text class="message">{{notice}}</text>
-      <text class="mode-line">单击重试 · 双击返回选节</text>
+    <view class="clip-overlay" ink:if="{{mode === 'clip-confirm' || mode === 'clip-saving' || mode === 'clip-error'}}">
+      <view class="clip-dialog" ink:if="{{mode === 'clip-confirm'}}">
+        <text class="clip-dialog-title">确认摘录到 Notion</text>
+        <text class="clip-dialog-meta">{{clipSummary}}{{notionTargetTitle ? (' → ' + notionTargetTitle) : ''}}</text>
+        <view class="clip-actions">
+          <view class="clip-btn {{clipConfirmIndex === 0 ? 'focused' : ''}}" catchtap="confirmClipSave"><text class="clip-btn-label {{clipConfirmIndex === 0 ? 'clip-btn-label-focused' : ''}}">确认提交</text></view>
+          <view class="clip-btn {{clipConfirmIndex === 1 ? 'focused' : ''}}" catchtap="continueClipSelect"><text class="clip-btn-label {{clipConfirmIndex === 1 ? 'clip-btn-label-focused' : ''}}">继续选节</text></view>
+          <view class="clip-btn {{clipConfirmIndex === 2 ? 'focused' : ''}}" catchtap="cancelClipSelect"><text class="clip-btn-label {{clipConfirmIndex === 2 ? 'clip-btn-label-focused' : ''}}">取消</text></view>
+        </view>
+      </view>
+      <view class="clip-dialog" ink:if="{{mode === 'clip-saving'}}">
+        <text class="clip-dialog-title">正在保存到 Notion…</text>
+        <text class="clip-dialog-meta">{{clipSummary}}</text>
+        <text class="clip-dialog-hint">双击：取消返回</text>
+      </view>
+      <view class="clip-dialog" ink:if="{{mode === 'clip-error'}}">
+        <text class="clip-dialog-title">摘录未完成</text>
+        <text class="clip-dialog-err">{{notice}}</text>
+        <text class="clip-dialog-hint">单击重试 · 双击返回选节</text>
+      </view>
     </view>
     <view class="mode-body pairing-body" ink:if="{{mode === 'notion-pairing'}}">
       <text ink:if="{{pairingCode}}" class="pairing-code">{{pairingCode}}</text>
@@ -263,6 +281,7 @@ export default {
 
 <style>
 .card {
+  position: relative;
   width: 100%;
   height: 100%;
   box-sizing: border-box;
@@ -394,5 +413,81 @@ export default {
 .viewport-choice, .exit-choice { display: flex; flex-direction: row; justify-content: center; }
 .choice-label, .choice-citation, .choice-recent, .choice-language { font-size: 16px; line-height: 22px; white-space: nowrap; }
 .choice-citation { overflow: hidden; }
+.clip-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 12px 24px;
+  box-sizing: border-box;
+}
+.clip-dialog {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  background-color: #000000;
+  border: 2px solid #40ff5e;
+  border-radius: 8px;
+}
+.clip-dialog-title {
+  display: block;
+  height: 22px;
+  font-size: 16px;
+  line-height: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.clip-dialog-meta, .clip-dialog-hint {
+  display: block;
+  height: 20px;
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.clip-dialog-err {
+  display: block;
+  height: 40px;
+  font-size: 14px;
+  line-height: 20px;
+  overflow: hidden;
+}
+.clip-actions {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+}
+.clip-btn {
+  flex: 1;
+  height: 34px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #40ff5e;
+  border-radius: 4px;
+  color: #40ff5e;
+  background-color: #000000;
+}
+.clip-btn-label {
+  font-size: 15px;
+  line-height: 20px;
+  white-space: nowrap;
+  color: #40ff5e;
+}
+.clip-btn-label-focused {
+  color: #000000;
+}
 .focused { color: #000000; background-color: #40ff5e; }
 </style>
