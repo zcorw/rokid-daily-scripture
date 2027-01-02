@@ -91,16 +91,18 @@ Run tests and package the Agent (automatically generates `agent/generated/` and 
 
 ```powershell
 npm test
-npm run agent:build
+npm run build
 ```
 
 Import `dist/rokid-daily-scripture-agent.aix` into Rokid AIUI Studio and sync to your glasses via Hi Rokid.
 
 ### Temple input
 
-The Page uses the checked-in `rokid-temple-control` 0.1.0 runtime (revision `5cd7b45`) for tap, double tap, swipes and long press. The reader keeps its own menu and grid rules. At the catalog root, Backspace goes to the host. A wakeup with no keyword retains the original long-press behavior. Other wake words pass through. Verify physical gesture mappings on glasses.
+The Page uses [rokid-temple-control](https://www.npmjs.com/package/rokid-temple-control) for tap, double tap, swipes and long press. The reader keeps its own menu and grid rules. At the catalog root, Backspace goes to the host. A wakeup with no keyword retains the original long-press behavior. Other wake words pass through. Verify physical gesture mappings on glasses.
 
-Normal tests and builds use `agent/lib/temple-control.js` without private repository access. To update the runtime, check out the intended toolkit revision in the sibling `../rokid-temple-control` directory. Run `npm run temple:sync`, then `npm run temple:check`, review the generated diff and run the tests and build above. Commit the generated module with any adapter changes.
+Run `npm ci` to install the locked development dependencies. Both `npm run build` and its alias `npm run agent:build` run `prebuild`, which syncs the installed temple and head controls before packaging. No sibling checkout is needed. The generated `agent/lib/temple-control.js` stays in Git so tests can run directly.
+
+To upgrade, run `npm install -D rokid-temple-control@latest`, then `npm run temple:sync` and `npm run temple:check`. Review the dependency and runtime changes before committing. The check is read-only and fails if the copy is missing or stale.
 
 ### Local Development & Preview
 

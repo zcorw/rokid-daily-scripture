@@ -91,16 +91,18 @@ Worker 提供的主要接口：
 
 ```powershell
 npm test
-npm run agent:build
+npm run build
 ```
 
 将生成的 `dist/rokid-daily-scripture-agent.aix` 导入 Rokid AIUI Studio，并通过 Hi Rokid 同步至眼镜。
 
 ### 镜腿输入
 
-Page 使用仓库内的 `rokid-temple-control` 0.1.0 运行时（版本 `5cd7b45`）处理单击、双击、滑动和长按。菜单和网格操作仍由阅读器决定。书卷根目录的 Backspace 交给宿主。无关键词的唤醒事件沿用原来的长按行为，其他唤醒词放行。物理手势映射需在眼镜上确认。
+Page 使用 [rokid-temple-control](https://www.npmjs.com/package/rokid-temple-control) 处理单击、双击、滑动和长按。菜单和网格操作仍由阅读器决定。书卷根目录的 Backspace 交给宿主。无关键词的唤醒事件沿用原来的长按行为，其他唤醒词放行。物理手势映射需在眼镜上确认。
 
-常规测试和构建直接使用 `agent/lib/temple-control.js`，无需访问私有仓库。更新时在同级目录 `../rokid-temple-control` 检出所需工具包版本，依次运行 `npm run temple:sync`、`npm run temple:check`，审查生成文件的差异后执行上面的测试和构建。生成文件与适配改动一起提交。
+运行 `npm ci` 安装锁文件指定的开发依赖。`npm run build` 和它的别名 `npm run agent:build` 都会通过 `prebuild` 在打包前自动同步已安装的镜腿和头控工具包，无需同级源码仓库。生成的 `agent/lib/temple-control.js` 仍随项目提交，方便直接运行测试。
+
+升级时执行 `npm install -D rokid-temple-control@latest`，再依次执行 `npm run temple:sync` 和 `npm run temple:check`。提交前核对依赖和运行时文件的差异。检查命令只读，文件缺失或版本不一致时会报错。
 
 ### 本地调试与预览
 

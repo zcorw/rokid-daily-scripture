@@ -4,6 +4,8 @@ on:
     paths:
       - 'agent/**'
       - 'tests/**'
+      - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/agent-tests.yml'
 permissions:
   contents: read
@@ -18,5 +20,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # The checked-in Agent runtime must work without a private toolkit checkout.
       - run: npm test
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Rebuild the temple runtime from the locked npm package
+        run: |
+          mv agent/lib/temple-control.js "$RUNNER_TEMP/temple-control.js"
+          echo '{"mode":"api","apiUrl":"https://reader-fixture.account.workers.dev"}' > agent.config.local.json
+          npm run build
+          npm run temple:check
+          cmp "$RUNNER_TEMP/temple-control.js" agent/lib/temple-control.js

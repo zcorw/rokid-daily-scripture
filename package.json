@@ -7,7 +7,7 @@
     "test": "node --experimental-sqlite --test tests/*.test.js",
     "agent:prepare": "node scripts/prepare-agent.mjs",
     "agent:check": "aix check agent",
-    "agent:build": "node scripts/build-agent.mjs",
+    "agent:build": "npm run build",
     "agent:test:data": "node scripts/check-agent-data.mjs",
     "agent:preview": "node scripts/preview-agent.mjs",
     "data:merge": "node scripts/merge-locales.mjs",
@@ -22,12 +22,12 @@
     "kv:import:remote": "wrangler kv bulk put data/kv-bulk.bilingual.json --binding SCRIPTURE_KV --remote --config wrangler.local.production.jsonc",
     "dev": "wrangler dev --local --config wrangler.local.jsonc --persist-to .wrangler/state --ip 127.0.0.1 --port 8787",
     "kv:import:local": "wrangler kv bulk put data/kv-bulk.bilingual.json --binding SCRIPTURE_KV --local --config wrangler.local.jsonc --persist-to .wrangler/state",
-    "temple:sync": "node ../rokid-temple-control/cli.mjs sync agent",
-    "temple:check": "node ../rokid-temple-control/cli.mjs check agent",
+    "temple:sync": "rokid-temple-control sync",
+    "temple:check": "rokid-temple-control check",
     "dochub:sync": "node scripts/sync-dochub-sdk.mjs",
     "dochub:check": "node scripts/sync-dochub-sdk.mjs --check",
-    "build": "npm run agent:build",
-    "prebuild": "rokid-head-control sync && rokid-ink-pager sync && rokid-head-pointer sync && node scripts/sync-dochub-sdk.mjs"
+    "build": "node scripts/build-agent.mjs",
+    "prebuild": "rokid-head-control sync && rokid-temple-control sync && rokid-ink-pager sync && rokid-head-pointer sync && node scripts/sync-dochub-sdk.mjs"
   },
   "engines": {
     "node": ">=22.12.0"
@@ -39,6 +39,7 @@
     "rokid-head-control": "^0.1.0",
     "rokid-head-pointer": "^0.3.1",
     "rokid-ink-pager": "github:zcorw/rokid-ink-pager",
+    "rokid-temple-control": "^0.1.1",
     "wrangler": "4.171.1"
   },
   "rokidHeadControl": {
