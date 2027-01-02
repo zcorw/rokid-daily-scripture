@@ -22,6 +22,8 @@
     "kv:import:remote": "wrangler kv bulk put data/kv-bulk.bilingual.json --binding SCRIPTURE_KV --remote --config wrangler.local.production.jsonc",
     "dev": "wrangler dev --local --config wrangler.local.jsonc --persist-to .wrangler/state --ip 127.0.0.1 --port 8787",
     "kv:import:local": "wrangler kv bulk put data/kv-bulk.bilingual.json --binding SCRIPTURE_KV --local --config wrangler.local.jsonc --persist-to .wrangler/state",
+    "temple:sync": "node ../rokid-temple-control/cli.mjs sync agent",
+    "temple:check": "node ../rokid-temple-control/cli.mjs check agent",
     "dochub:sync": "node scripts/sync-dochub-sdk.mjs",
     "dochub:check": "node scripts/sync-dochub-sdk.mjs --check",
     "build": "npm run agent:build",

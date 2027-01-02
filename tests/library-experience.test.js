@@ -315,6 +315,23 @@ test('recent reading supports retry and ignores late results after back or hide'
   }
 });
 
+test('temple wakeups preserve keyword precedence, legacy empty values and hidden state', async () => {
+  const h = harness();
+  await h.experience.start();
+  assert.equal(h.experience.handleVoiceWakeup({ keyword: '乐奇', detail: { keyword: 'assistant' } }), false);
+  assert.equal(h.experience.handleVoiceWakeup({ detail: { keyword: '乐奇' } }), false);
+  let expected = 'ja';
+  for (const event of [{ detail: { keyword: ' Assistant ' } }, {}, { keyword: '  ' }, { keyword: 0, detail: { keyword: 'assistant' } }]) {
+    assert.equal(h.experience.handleVoiceWakeup(event), true);
+    await tick();
+    expected = expected === 'ja' ? 'zh-CN' : 'ja';
+    assert.equal(h.last().selectedLanguage, expected);
+  }
+  h.experience.hide();
+  assert.equal(h.experience.handleVoiceWakeup({}), false);
+  h.experience.destroy();
+});
+
 test('temple long-press (onVoiceWakeup assistant) quickly switches daily language without conflicting with other screens or controls', async () => {
   const h = harness({ enableViewport: true, hostViewport: { width: 480, height: 352 } });
   await h.experience.start({ date: '2026-12-10' });

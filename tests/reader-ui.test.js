@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { getAgentLayout, getHostViewport, highlightLineFields, lineFields } from '../agent/lib/agent-layout.js';
 import { initialGridData } from '../agent/lib/bible-grid-pointer.js';
+import { createTempleControl } from '../agent/lib/temple-control.js';
 
 const pageSource = await readFile(new URL('../agent/pages/index/index.ink', import.meta.url), 'utf8');
 const cardSource = await readFile(new URL('../agent/components/scripture-card/index.ink', import.meta.url), 'utf8');
@@ -51,7 +52,7 @@ function pageHarness() {
     destroy() { gridActive = false; gridEvents.push(['destroy']); },
   };
   const page = definition(pageSource, {
-    config, records, getAgentLayout, getHostViewport, highlightLineFields, lineFields, initialGridData,
+    config, records, createTempleControl, getAgentLayout, getHostViewport, highlightLineFields, lineFields, initialGridData,
     createDataSource(options) { sourceArguments.push(options); return readRecord; },
     createLibraryExperience(options) { factoryArguments.push(options); return experience; },
     createBibleDataSource() { return { readBooks() {}, readChapter() {} }; },
@@ -140,6 +141,25 @@ test('Page consumes each reading key once and leaves root Backspace and GlobalHo
   assert.equal(h.calls.length, count);
 });
 
+test('preview arrows preserve conditional cancellation and book grid priority', () => {
+  const h = pageHarness();
+  h.instance.onLoad();
+  const events = [];
+  h.experience.handleKey = code => { events.push(code); return code === 'ArrowLeft'; };
+  const press = code => h.instance.onKeyUp({ code, preventDefault() { events.push('cancel'); } });
+  press('ArrowRight');
+  press('ArrowLeft');
+  assert.deepEqual(events, ['ArrowRight', 'ArrowLeft', 'cancel']);
+  events.length = 0;
+  h.factoryArguments[0].onChange({ module: 'bible', screen: 'books', mode: 'library-list' });
+  press('ArrowLeft');
+  press('ArrowRight');
+  press('ArrowUp');
+  assert.deepEqual(events, ['cancel', 'cancel', 'cancel']);
+  assert.deepEqual(h.gridEvents.slice(-3), [['setTestament', 'he'], ['setTestament', 'gr'], ['toggleTestament']]);
+  h.instance.onUnload();
+});
+
 test('Page custom events forward one activation or menu choice to the controller', () => {
   const h = pageHarness();
   h.instance.onLoad(null);
@@ -213,6 +233,9 @@ test('Page forwards temple long-press onVoiceWakeup and prevents default only wh
   h.instance.onVoiceWakeup({ keyword: '乐奇', preventDefault() { prevented++; } });
   assert.equal(prevented, 1);
   assert.deepEqual(h.calls, [['handleVoiceWakeup', 'assistant'], ['handleVoiceWakeup', '乐奇']]);
+  h.calls.length = 0;
+  h.instance.onVoiceWakeup({ keyword: 'assistant', preventDefault() { h.calls.push(['cancel']); } });
+  assert.deepEqual(h.calls, [['handleVoiceWakeup', 'assistant'], ['cancel']]);
   h.instance.onUnload();
   h.calls.length = 0;
   h.instance.onVoiceWakeup({ keyword: 'assistant', preventDefault() { prevented++; } });
@@ -227,6 +250,8 @@ test('Backspace cancels host return before internal navigation, but root returns
   h.instance.onKeyUp(event); assert.deepEqual(h.calls, [['preventDefault'], ['handleBack']]);
   h.calls.length = 0; h.experience.canHandleBack = () => false;
   h.instance.onKeyUp(event); assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.headEvents.at(-1), ['setEnabled', false]);
+  assert.deepEqual(h.gridEvents.at(-1), ['stop']);
 });
 
 test('Page lifecycle hides, shows and destroys its controller, then ignores late input and duplicate unload', () => {
@@ -235,7 +260,10 @@ test('Page lifecycle hides, shows and destroys its controller, then ignores late
   h.calls.length = 0;
   h.instance.onHide();
   h.instance.onShow();
+  const temple = h.instance.temple;
   h.instance.onUnload();
+  assert.equal(h.instance.temple, null);
+  assert.equal(temple.onKeyUp({ code: 'Enter', preventDefault: assert.fail }), false);
   assert.equal(h.instance.experience, null);
   h.instance.onUnload();
   h.instance.onShow();
@@ -369,7 +397,12 @@ test('Page switches sensors cleanly between daily head-control and Bible grid he
   // Opening chapter grid scrolls on ArrowDown; hiding stops gridPointer.
   onChange({ module: 'bible', screen: 'chapters', mode: 'library-list', searchActive: false, viewportEditing: false });
   h.instance.onKeyUp(key('ArrowDown'));
-  assert.equal(h.gridEvents.at(-1)[0], 'scrollBy');
+  assert.deepEqual(h.gridEvents.at(-1), ['scrollBy', 150]);
+  h.instance.onKeyUp(key('ArrowUp'));
+  assert.deepEqual(h.gridEvents.at(-1), ['scrollBy', -150]);
+  h.instance.onKeyUp(key('Enter'));
+  assert.deepEqual(h.calls, [['openCatalogMenu'], ['openCatalogMenu']]);
+  assert.equal(prevented, 5);
   h.instance.onHide();
   assert.equal(h.gridEvents.at(-1)[0], 'stop');
 });

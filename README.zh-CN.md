@@ -96,6 +96,12 @@ npm run agent:build
 
 将生成的 `dist/rokid-daily-scripture-agent.aix` 导入 Rokid AIUI Studio，并通过 Hi Rokid 同步至眼镜。
 
+### 镜腿输入
+
+Page 使用仓库内的 `rokid-temple-control` 0.1.0 运行时（版本 `5cd7b45`）处理单击、双击、滑动和长按。菜单和网格操作仍由阅读器决定。书卷根目录的 Backspace 交给宿主。无关键词的唤醒事件沿用原来的长按行为，其他唤醒词放行。物理手势映射需在眼镜上确认。
+
+常规测试和构建直接使用 `agent/lib/temple-control.js`，无需访问私有仓库。更新时在同级目录 `../rokid-temple-control` 检出所需工具包版本，依次运行 `npm run temple:sync`、`npm run temple:check`，审查生成文件的差异后执行上面的测试和构建。生成文件与适配改动一起提交。
+
 ### 本地调试与预览
 
 ```powershell
