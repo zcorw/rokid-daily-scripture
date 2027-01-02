@@ -22,6 +22,7 @@
 
 <script setup>
 import config from '../../generated/config.js';
+import { createTempleControl } from '../../lib/temple-control.js';
 import records from '../../generated/scriptures.js';
 import { createDataSource } from '../../lib/data-source.js';
 import { createLibraryExperience } from '../../lib/library-experience.js';
@@ -109,6 +110,29 @@ export default {
         this.syncSensors(patch);
       },
     });
+    const swipe = (event, direction) => {
+      if (!this.gridPointer?.isActive()) return this.experience.handleKey(event.code);
+      const scene = this.gridPointer.getScene();
+      if (scene?.screen === 'books') return this.gridPointer.toggleTestament();
+      const step = Math.max(80, Math.round((scene?.clipHeight || 160) * 0.75));
+      this.gridPointer.scrollBy(direction * step);
+    };
+    this.temple = createTempleControl({
+      canHandle: (gesture) => {
+        if (gesture !== 'doubleTap' || this.experience.canHandleBack()) return true;
+        // At the catalog root, release both sensors and leave Backspace to the host.
+        this.headTrigger?.setEnabled(false);
+        this.gridPointer?.stop();
+        return false;
+      },
+      onDoubleTap: () => this.experience.handleBack(),
+      onTap: (event) => {
+        if (this.gridPointer?.isActive()) this.experience.openCatalogMenu();
+        else this.experience.handleKey(event.code);
+      },
+      onSwipeUp: (event) => swipe(event, -1),
+      onSwipeDown: (event) => swipe(event, 1),
+    });
     this.experience.start(query);
   },
   refreshLayout() {
@@ -128,6 +152,8 @@ export default {
   },
   onUnload() {
     this.pageVisible = false;
+    this.temple?.destroy();
+    this.temple = null;
     if (this.headTrigger) { this.headTrigger.destroy(); this.headTrigger = null; }
     if (this.gridPointer) { this.gridPointer.destroy(); this.gridPointer = null; }
     if (this.experience) this.experience.destroy();
@@ -143,49 +169,15 @@ export default {
   onKeyUp(event) {
     if (!this.experience) return;
     this.refreshLayout();
+    if (this.temple.onKeyUp(event)) return;
+    // Preview keys also drive citation and clip selection. Only cancel handled actions.
     const code = event.code;
-    if (code === 'Backspace') {
-      // Cancel the host default synchronously, before starting any internal navigation.
-      if (this.experience.canHandleBack()) { event.preventDefault(); this.experience.handleBack(); }
-      else {
-        if (this.headTrigger) this.headTrigger.setEnabled(false);
-        if (this.gridPointer) this.gridPointer.stop();
-      }
-      return;
-    }
-    if (this.gridPointer && this.gridPointer.isActive()) {
-      if (code === 'Enter') {
-        event.preventDefault();
-        this.experience.openCatalogMenu();
-        return;
-      }
-      if (code === 'ArrowUp' || code === 'ArrowDown') {
-        event.preventDefault();
-        const scene = this.gridPointer.getScene();
-        if (scene?.screen === 'books') {
-          this.gridPointer.toggleTestament();
-        } else {
-          const step = Math.max(80, Math.round((scene?.clipHeight || 160) * 0.75));
-          this.gridPointer.scrollBy(code === 'ArrowUp' ? -step : step);
-        }
-        return;
-      }
-      if (code === 'ArrowLeft' || code === 'ArrowRight') {
-        const scene = this.gridPointer.getScene();
-        if (scene?.screen === 'books') {
-          event.preventDefault();
-          this.gridPointer.setTestament(code === 'ArrowLeft' ? 'he' : 'gr');
-          return;
-        }
-      }
-    }
-    if (code === 'ArrowDown' || code === 'ArrowUp' || code === 'Enter') {
+    if (code !== 'ArrowLeft' && code !== 'ArrowRight') return;
+    if (this.gridPointer?.isActive() && this.gridPointer.getScene()?.screen === 'books') {
       event.preventDefault();
-      this.experience.handleKey(code);
-      return;
-    }
-    if (code === 'ArrowLeft' || code === 'ArrowRight') {
-      if (this.experience.handleKey(code)) event.preventDefault();
+      this.gridPointer.setTestament(code === 'ArrowLeft' ? 'he' : 'gr');
+    } else if (this.experience.handleKey(code)) {
+      event.preventDefault();
     }
   },
   onReaderActivate() { if (this.experience) this.experience.activate(); },

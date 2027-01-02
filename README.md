@@ -96,6 +96,12 @@ npm run agent:build
 
 Import `dist/rokid-daily-scripture-agent.aix` into Rokid AIUI Studio and sync to your glasses via Hi Rokid.
 
+### Temple input
+
+The Page uses the checked-in `rokid-temple-control` 0.1.0 runtime (revision `5cd7b45`) for tap, double tap, swipes and long press. The reader keeps its own menu and grid rules. At the catalog root, Backspace goes to the host. A wakeup with no keyword retains the original long-press behavior. Other wake words pass through. Verify physical gesture mappings on glasses.
+
+Normal tests and builds use `agent/lib/temple-control.js` without private repository access. To update the runtime, check out the intended toolkit revision in the sibling `../rokid-temple-control` directory. Run `npm run temple:sync`, then `npm run temple:check`, review the generated diff and run the tests and build above. Commit the generated module with any adapter changes.
+
 ### Local Development & Preview
 
 ```powershell

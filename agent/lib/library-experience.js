@@ -1,4 +1,5 @@
 import { validEditionId } from './bible-data-source.js';
+import { getWakeupGesture } from './temple-control.js';
 import { createReadingExperience } from './reading-experience.js';
 import { languageLabel } from './data-source.js';
 import { buildDisplayBiblePages, displayPageIndexForVerse, displayVerseForPage } from './bible-reader-model.js';
@@ -1026,10 +1027,9 @@ export function createLibraryExperience({ readEditions, readBooks, readChapter, 
     },
     handleVoiceWakeup(event) {
       if (disposed || !visible || viewportEditor.isActive()) return false;
-      const keyword = typeof event?.keyword === 'string'
-        ? event.keyword.trim().toLowerCase()
-        : (typeof event?.detail?.keyword === 'string' ? event.detail.keyword.trim().toLowerCase() : '');
-      if (keyword && keyword !== 'assistant') return false;
+      // Legacy hosts may omit the keyword or supply it in detail instead.
+      const keyword = typeof event?.keyword === 'string' ? event.keyword : event?.detail?.keyword;
+      if (getWakeupGesture({ keyword: typeof keyword === 'string' ? keyword : '' }, true) !== 'longPress') return false;
       if (module === 'daily') return daily.quickSwitchLanguage();
       if (module === 'bible' && screen === 'chapter' && mode === 'reading' && chapter) {
         switchBibleText();

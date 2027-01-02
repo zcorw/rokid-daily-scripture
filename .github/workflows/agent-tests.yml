@@ -1,0 +1,22 @@
+name: Agent regression tests
+on:
+  pull_request:
+    paths:
+      - 'agent/**'
+      - 'tests/**'
+      - '.github/workflows/agent-tests.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The checked-in Agent runtime must work without a private toolkit checkout.
+      - run: npm test
